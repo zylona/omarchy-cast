@@ -48,7 +48,7 @@ Item {
     closingFromHost = false
   }
   function requestClose() {
-    if (shell && typeof shell.hide === "function") shell.hide((manifest && manifest.id) || "local.omarchy-cast")
+    if (shell && typeof shell.hide === "function") shell.hide((manifest && manifest.id) || "io.github.zylona.omarchy-cast")
     else close()
   }
   function refresh() {
@@ -171,13 +171,13 @@ Item {
     visible: false
     anchors { top: true; bottom: true; left: true; right: true }
     exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.namespace: "local-omarchy-cast-settings"
+    WlrLayershell.namespace: "io-github-zylona-omarchy-cast-settings"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.Exclusive
 
     onVisibleChanged: {
       if (!visible && !root.closingFromHost && root.shell && typeof root.shell.hide === "function")
-        root.shell.hide((root.manifest && root.manifest.id) || "local.omarchy-cast")
+        root.shell.hide((root.manifest && root.manifest.id) || "io.github.zylona.omarchy-cast")
     }
 
     Rectangle {

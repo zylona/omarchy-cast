@@ -54,7 +54,7 @@ See [the acceptance log](docs/acceptance.md), [architecture notes](docs/architec
 
 - Omarchy running Hyprland on a supported wlroots-based Wayland session.
 - Wayland and Hyprland session environment available when sharing starts.
-- `wayvnc`, `novnc`, `websockify`, and `wl-clipboard`.
+- Python 3, `wayvnc`, `novnc`, `websockify`, and `wl-clipboard`.
 - A modern browser is useful for local receiver testing, but is not required on the sender if another device will view the stream.
 
 ### Receiver
@@ -81,9 +81,32 @@ cd omarchy-cast
 ./scripts/install.sh
 ```
 
-The install script places the CLI in `~/.local/bin`, installs the plugin under `~/.config/omarchy/plugins/local.omarchy-cast`, and asks Omarchy to reload its plugin list when the `omarchy` command is available. Make sure `~/.local/bin` is in `PATH`.
+The install script places the CLI in `~/.local/bin`, installs the plugin under `~/.config/omarchy/plugins/io.github.zylona.omarchy-cast`, and enables it on the bar. Make sure `~/.local/bin` is in `PATH`.
+
+When installing through Omarchy's plugin manager, add the public repository and then install the CLI integration:
+
+```sh
+omarchy plugin add https://github.com/zylona/omarchy-cast --enable
+~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/install.sh
+```
 
 If the project is already checked out, update it and rerun `./scripts/install.sh` to refresh the plugin files.
+
+## Uninstall
+
+From the project checkout, remove the CLI integration and stop any active session:
+
+```sh
+./scripts/uninstall.sh
+```
+
+Finally, remove the installed plugin files:
+
+```sh
+omarchy plugin remove io.github.zylona.omarchy-cast
+```
+
+Uninstall keeps the user's settings and logs. To remove them too, delete `~/.config/omarchy-cast` and `~/.local/state/omarchy-cast` yourself.
 
 ## Use
 
@@ -142,8 +165,10 @@ The settings window is the recommended way to change the port, output, quality, 
 ## Development
 
 ```text
-plugin/                 Omarchy / Quickshell bar widget and settings panel
-plugin/i18n/            English and Simplified Chinese UI strings
+manifest.json           Omarchy plugin manifest (repository root)
+BarWidget.qml           Omarchy / Quickshell bar widget
+Settings.qml            Settings panel
+i18n/                   English and Simplified Chinese UI strings
 scripts/omarchy-cast    Session lifecycle and configuration CLI
 scripts/cast_auth.py    Websockify token authentication and viewer slots
 scripts/reject_viewer.py RFB response used for the full-viewer message

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "id": "local.omarchy-cast",
+  "id": "io.github.zylona.omarchy-cast",
   "name": "Omarchy Cast",
   "version": "0.3.0",
-  "author": "Omarchy Cast",
+  "author": "Zylona",
   "description": "Start a read-only local network screen share",
   "kinds": ["bar-widget", "panel"],
   "entryPoints": { "barWidget": "BarWidget.qml", "panel": "Settings.qml" },

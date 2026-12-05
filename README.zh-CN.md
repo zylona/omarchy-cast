@@ -54,7 +54,7 @@ MVP 已完成，并已安装到 Omarchy/Hyprland 测试虚拟机。局域网浏�
 
 - 运行 Hyprland 的 Omarchy，使用受支持的 wlroots Wayland 合成器会话。
 - 启动投屏时存在可用的 Wayland 和 Hyprland 会话环境。
-- 安装 `wayvnc`、`novnc`、`websockify` 和 `wl-clipboard`。
+- 安装 Python 3、`wayvnc`、`novnc`、`websockify` 和 `wl-clipboard`。
 - 如果使用其他设备观看，发送端不需要安装浏览器；用本机浏览器验收时需要现代浏览器。
 
 ### 接收端
@@ -76,14 +76,37 @@ yay -S --needed wayvnc novnc websockify wl-clipboard
 然后从项目源码目录安装插件：
 
 ```sh
-git clone <repository-url> omarchy-cast
+git clone https://github.com/zylona/omarchy-cast.git
 cd omarchy-cast
 ./scripts/install.sh
 ```
 
-安装脚本会将命令放到 `~/.local/bin`，将插件安装到 `~/.config/omarchy/plugins/local.omarchy-cast`；如果系统中存在 `omarchy` 命令，还会请求 Omarchy 重新加载插件。请确认 `~/.local/bin` 已加入 `PATH`。
+安装脚本会将命令放到 `~/.local/bin`，将插件安装到 `~/.config/omarchy/plugins/io.github.zylona.omarchy-cast` 并启用状态栏入口。请确认 `~/.local/bin` 已加入 `PATH`。
+
+通过 Omarchy 插件管理器安装时，先添加公开仓库，再安装 CLI 命令链接：
+
+```sh
+omarchy plugin add https://github.com/zylona/omarchy-cast --enable
+~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/install.sh
+```
 
 如果项目已经克隆到本机，更新代码后再次运行 `./scripts/install.sh` 即可刷新插件文件。
+
+## 卸载
+
+在项目 checkout 目录中运行以下命令，停止会话并移除 CLI 集成：
+
+```sh
+./scripts/uninstall.sh
+```
+
+最后移除已安装的插件文件：
+
+```sh
+omarchy plugin remove io.github.zylona.omarchy-cast
+```
+
+卸载会保留用户设置和日志。如需同时删除，可自行删除 `~/.config/omarchy-cast` 和 `~/.local/state/omarchy-cast`。
 
 ## 使用方法
 
@@ -142,8 +165,10 @@ omarchy-cast stop
 ## 开发结构
 
 ```text
-plugin/                   Omarchy / Quickshell 状态栏组件和设置窗口
-plugin/i18n/              英文和简体中文界面文案
+manifest.json             Omarchy 插件清单（位于仓库根目录）
+BarWidget.qml             Omarchy / Quickshell 状态栏组件
+Settings.qml              设置窗口
+i18n/                     英文和简体中文界面文案
 scripts/omarchy-cast      会话生命周期与配置 CLI
 scripts/cast_auth.py      Websockify 认证与观众名额管理
 scripts/reject_viewer.py  满员时返回 RFB 提示

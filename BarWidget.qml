@@ -7,7 +7,7 @@ import qs.Ui
 
 BarWidget {
   id: root
-  moduleName: "local.omarchy-cast"
+  moduleName: "io.github.zylona.omarchy-cast"
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
@@ -62,9 +62,9 @@ BarWidget {
   function openSettings() {
     popupOpen = false
     if (root.bar && root.bar.shell && typeof root.bar.shell.summon === "function") {
-      if (root.bar.shell.summon("local.omarchy-cast", "{}")) return
+      if (root.bar.shell.summon("io.github.zylona.omarchy-cast", "{}")) return
     }
-    Quickshell.execDetached(["/usr/bin/omarchy-shell", "shell", "summon", "local.omarchy-cast", "{}"])
+    Quickshell.execDetached(["/usr/bin/omarchy-shell", "shell", "summon", "io.github.zylona.omarchy-cast", "{}"])
   }
   function refresh() {
     if (statusProc.running) { refreshPending = true; return }
