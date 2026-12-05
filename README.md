@@ -42,7 +42,7 @@ The receiver page can load before authentication, but the screen stream requires
 
 ## Project status
 
-The MVP is implemented and has been installed on an Omarchy/Hyprland test VM. Direct LAN browser viewing, authentication, read-only capture, fullscreen viewing, settings, and manual visual acceptance have been exercised. Multi-viewer slot allocation and the explicit full-limit protocol message pass local protocol checks; full multi-browser acceptance on the VM is still pending.
+The MVP is implemented and has been installed on an Omarchy/Hyprland test VM. Direct LAN browser viewing, authentication, read-only capture, fullscreen viewing, settings, and manual visual acceptance have been exercised. Two-browser concurrent viewing has also passed manual acceptance on the VM. Broader capacity and slow-client behavior are not yet characterized.
 
 The viewer limit defaults to one. Higher limits increase sender work and outbound network traffic; actual capacity depends on screen activity, encoding quality, host hardware, and network conditions. The 1–8 setting is a configurable cap, not a performance guarantee.
 

@@ -33,4 +33,6 @@ The current UI provides dependency checks, a compact bar control card, and a sep
 
 ## Multiple viewers and full-limit feedback
 
-The sender supports a configurable concurrent viewer limit from 1 to 8, defaulting to 1. Local protocol checks verified atomic slot allocation, slot release, arbitrary custom-password characters, and the RFB reason used to tell a full viewer that the limit has been reached. Multi-browser concurrent viewing has not yet been accepted end-to-end on the VM.
+The sender supports a configurable concurrent viewer limit from 1 to 8, defaulting to 1. Local protocol checks verified atomic slot allocation, slot release, arbitrary custom-password characters, and the RFB reason used to tell a full viewer that the limit has been reached. At the time this note was first recorded, multi-browser concurrent viewing had not yet been accepted end-to-end on the VM.
+
+The user subsequently confirmed that two local browser viewers passed manual acceptance against the service running on the Omarchy VM. This confirms the configured two-viewer session path; broader capacity and slow-client behavior are not yet characterized.
