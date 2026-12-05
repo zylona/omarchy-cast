@@ -1,0 +1,672 @@
+#!/usr/bin/env python3
+"""Session lifecycle CLI for Omarchy Cast."""
+
+import argparse
+import fcntl
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.parse import quote
+
+APP = "omarchy-cast"
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / APP / "config.json"
+STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / APP
+RUN = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / APP
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "web"
+PIDFILE = STATE / "pids.json"
+LEGACY_PIDFILE = RUN / "pids.json"
+TOKENFILE = RUN / "token"
+QUALITYFILE = WEB / "quality.json"
+LOGDIR = STATE / "logs"
+DEFAULT_PORT = 6080
+
+
+def config_read():
+    try:
+        config = json.loads(CONFIG.read_text())
+    except (OSError, ValueError):
+        config = {}
+    port = config.get("port", DEFAULT_PORT)
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        port = DEFAULT_PORT
+    if not 1024 <= port <= 65535:
+        port = DEFAULT_PORT
+    output = config.get("output", "")
+    if not isinstance(output, str):
+        output = ""
+    preset = config.get("preset", "original")
+    if preset not in ("1K", "2K", "3K", "4K", "original"):
+        preset = "original"
+    auth_mode = config.get("auth_mode", "random")
+    if auth_mode not in ("random", "custom", "none"):
+        auth_mode = "random"
+    custom_password = config.get("custom_password", "")
+    if not isinstance(custom_password, str):
+        custom_password = ""
+    max_viewers = config.get("max_viewers", 1)
+    try:
+        max_viewers = int(max_viewers)
+    except (TypeError, ValueError):
+        max_viewers = 1
+    if not 1 <= max_viewers <= 8:
+        max_viewers = 1
+    return {"port": port, "output": output, "preset": preset,
+            "auth_mode": auth_mode, "custom_password": custom_password,
+            "max_viewers": max_viewers}
+
+
+def save_config(config):
+    merged = config_read()
+    merged.update(config)
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG.write_text(json.dumps(merged, indent=2) + "\n")
+    CONFIG.chmod(0o600)
+
+
+def runtime_setup():
+    RUN.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(RUN, 0o700)
+    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(STATE, 0o700)
+    LOGDIR.mkdir(parents=True, exist_ok=True)
+
+
+def write_quality_state(preset, debug=False, auth_mode="random"):
+    try:
+        current = json.loads(QUALITYFILE.read_text())
+        if current.get("preset") == preset and current.get("debug", False) is debug and current.get("authMode", "random") == auth_mode:
+            return
+    except (OSError, ValueError, AttributeError):
+        pass
+    temporary = QUALITYFILE.with_name(f".quality-{os.getpid()}.json.tmp")
+    temporary.write_text(json.dumps({"preset": preset, "debug": debug, "authMode": auth_mode}) + "\n")
+    temporary.chmod(0o644)
+    os.replace(temporary, QUALITYFILE)
+
+
+def write_session_auth(auth_mode, secret):
+    temporary = TOKENFILE.with_name(f".token-{os.getpid()}.tmp")
+    temporary.write_text(json.dumps({"mode": auth_mode, "secret": secret}, ensure_ascii=False) + "\n", encoding="utf-8")
+    temporary.chmod(0o600)
+    os.replace(temporary, TOKENFILE)
+
+
+def active_viewer_count(limit):
+    """Count currently held viewer slots without blocking active workers."""
+    count = 0
+    for slot in range(max(1, min(8, int(limit)))):
+        path = f"{TOKENFILE}.viewer-lock-{slot}"
+        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                count += 1
+            else:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+    return count
+
+
+def read_session_auth():
+    try:
+        raw = TOKENFILE.read_text(encoding="utf-8")
+    except OSError:
+        return "random", ""
+    try:
+        value = json.loads(raw)
+        if isinstance(value, dict) and value.get("mode") in ("random", "custom", "none") and isinstance(value.get("secret"), str):
+            return value["mode"], value["secret"]
+    except (ValueError, TypeError):
+        pass
+    # Compatibility with sessions created before mode metadata was stored.
+    return "random", raw[:-1] if raw.endswith("\n") else raw
+
+
+def child_pids():
+    for path in (PIDFILE, LEGACY_PIDFILE):
+        try:
+            value = json.loads(path.read_text())
+            if isinstance(value, dict):
+                return value
+        except (OSError, ValueError):
+            continue
+    return {}
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        try:
+            return Path(f"/proc/{int(pid)}/stat").read_text().split()[2] != "Z"
+        except (OSError, IndexError):
+            return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def process_argv(pid):
+    try:
+        return [part.decode(errors="replace") for part in (Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")) if part]
+    except (OSError, PermissionError):
+        return []
+
+
+def process_is_marked(pid):
+    try:
+        env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    except (OSError, PermissionError):
+        return False
+    marker = f"OMARCHY_CAST_PIDFILE={PIDFILE}".encode()
+    return marker in env
+
+
+def owned_processes(pids=None):
+    """Find this project's processes by session marker or exact legacy args."""
+    pids = pids if pids is not None else child_pids()
+    tracked_vnc = pids.get("wayvnc")
+    if isinstance(tracked_vnc, list):
+        tracked_vnc = tracked_vnc[0] if tracked_vnc else None
+    found = {"websockify": [], "wayvnc": []}
+    web_arg = f"--web={WEB}"
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        argv = process_argv(pid)
+        if not argv:
+            continue
+        command = Path(argv[0]).name
+        joined = " ".join(argv)
+        marked = process_is_marked(pid)
+        is_wayvnc = command == "wayvnc" and "127.0.0.1:5900" in argv and "--disable-input" in argv
+        if is_wayvnc and (marked or str(pid) == str(tracked_vnc)):
+            found["wayvnc"].append(pid)
+        elif marked:
+            found["wayvnc" if command == "wayvnc" else "websockify"].append(pid)
+        elif ("websockify" in command or (len(argv) > 1 and Path(argv[1]).name == "websockify")) \
+                and web_arg in argv and "--token-plugin=cast_auth.SessionToken" in argv \
+                and f"--token-source={TOKENFILE}" in argv:
+            found["websockify"].append(pid)
+    return found
+
+
+def port_listeners(port):
+    """Return listening TCP sockets and the owning process, if /proc exposes it."""
+    inodes = set()
+    for table in (Path("/proc/net/tcp"), Path("/proc/net/tcp6")):
+        try:
+            lines = table.read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) > 9 and fields[3] == "0A" and int(fields[1].rsplit(":", 1)[1], 16) == int(port):
+                inodes.add(fields[9])
+    if not inodes:
+        return []
+
+    owners = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        try:
+            fds = (entry / "fd").iterdir()
+            for fd in fds:
+                try:
+                    link = os.readlink(fd)
+                except OSError:
+                    continue
+                if link.startswith("socket:[") and link[8:-1] in inodes:
+                    owners[pid] = process_argv(pid)
+                    break
+        except (OSError, PermissionError):
+            continue
+
+    owned = owned_processes()
+    owned_pids = set(owned["wayvnc"] + owned["websockify"])
+    owned_names = {pid: "Omarchy Cast / WayVNC" for pid in owned["wayvnc"]}
+    owned_names.update({pid: "Omarchy Cast / Websockify" for pid in owned["websockify"]})
+    result = []
+    for pid, argv in owners.items():
+        if argv:
+            name = owned_names.get(pid, Path(argv[0]).name)
+            if name in ("python", "python3") and len(argv) > 1:
+                name = Path(argv[1]).name if not argv[1].startswith("-") else "python"
+            command = " ".join(argv)
+        else:
+            name, command = "unknown", ""
+        result.append({"pid": pid, "name": name[:80], "command": command[:240], "owned": pid in owned_pids})
+    return sorted(result, key=lambda item: item["pid"])
+
+
+def port_bindable(port):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("0.0.0.0", int(port)))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def port_conflict(port):
+    listeners = port_listeners(port)
+    print(json.dumps({
+        "code": "port-conflict",
+        "port": int(port),
+        "owners": listeners,
+        "ownedOnly": bool(listeners) and all(item["owned"] for item in listeners),
+        "bindable": port_bindable(port),
+    }, ensure_ascii=False))
+    raise SystemExit(3)
+
+
+def owned_process_conflict(port, processes):
+    listeners = port_listeners(port)
+    owners = list(listeners)
+    seen = {item["pid"] for item in owners}
+    for service, pids in processes.items():
+        for pid in pids:
+            if pid not in seen:
+                owners.append({"pid": pid, "name": f"Omarchy Cast / {service}", "command": "", "owned": True})
+                seen.add(pid)
+    print(json.dumps({
+        "code": "port-conflict",
+        "port": int(port),
+        "owners": owners,
+        "ownedOnly": bool(owners) and all(item["owned"] for item in owners),
+        "bindable": port_bindable(port),
+    }, ensure_ascii=False))
+    raise SystemExit(3)
+
+
+def terminate_session_process(pid):
+    if not alive(pid):
+        return
+    try:
+        # Sessions started by this tool are their own process-group leaders.
+        if os.getpgid(int(pid)) == int(pid):
+            os.killpg(int(pid), 15)
+        else:
+            os.kill(int(pid), 15)
+    except (OSError, TypeError, ValueError):
+        return
+
+
+def stop(args=None):
+    pids = child_pids()
+    port = config_read()["port"]
+    discovered = owned_processes(pids)
+    targets = list(dict.fromkeys(discovered["websockify"] + discovered["wayvnc"]))
+    for pid in targets:
+        terminate_session_process(pid)
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline and any(alive(pid) for pid in targets if pid):
+        time.sleep(0.05)
+    for pid in targets:
+        if pid and alive(pid):
+            try:
+                if os.getpgid(int(pid)) == int(pid):
+                    os.killpg(int(pid), 9)
+                else:
+                    os.kill(int(pid), 9)
+            except (OSError, TypeError, ValueError):
+                pass
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline and any(alive(pid) for pid in targets if pid):
+        time.sleep(0.05)
+
+    remaining = owned_processes(pids)
+    remaining_pids = remaining["websockify"] + remaining["wayvnc"]
+    if remaining_pids:
+        owned_process_conflict(port, remaining)
+
+    # Do not report stop as complete while our listener is still visible. If an
+    # unrelated process has already claimed the port, leave it alone; the next
+    # start will report its identity as an external conflict.
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        listeners = port_listeners(port)
+        if not any(item["owned"] for item in listeners) and (listeners or port_bindable(port)):
+            break
+        time.sleep(0.05)
+    listeners = port_listeners(port)
+    if any(item["owned"] for item in listeners):
+        port_conflict(port)
+    if not listeners and not port_bindable(port):
+        raise SystemExit(f"投屏进程已退出，但 TCP {port} 仍在释放中；请稍后重试")
+
+    for path in (PIDFILE, LEGACY_PIDFILE, TOKENFILE, Path(str(TOKENFILE) + ".attempts"), QUALITYFILE):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+    for path in RUN.glob("token.viewer-lock-*"):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+    for path in WEB.glob(".quality-*.json.tmp"):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+    if not getattr(args, "quiet", False):
+        print(json.dumps({"running": False}))
+
+
+def session_status(_args=None):
+    config = config_read()
+    pids = child_pids()
+    active = alive(pids.get("wayvnc")) and alive(pids.get("websockify"))
+    auth_mode, session_password = read_session_auth() if active else (config["auth_mode"], "")
+    if active:
+        auth_mode = pids.get("authMode", auth_mode)
+        write_quality_state(pids.get("preset", config["preset"]), pids.get("debug", False), auth_mode)
+    viewer_limit = pids.get("maxViewers", config["max_viewers"]) if active else config["max_viewers"]
+    viewer_count = active_viewer_count(viewer_limit) if active else 0
+    result = {"running": active, "port": config["port"], "addresses": [], "links": [], "password": "", "authMode": auth_mode, "output": pids.get("output", "") if active else config["output"], "resolution": "", "preset": pids.get("preset", config["preset"]) if active else config["preset"], "debug": pids.get("debug", False) if active else False, "viewerCount": viewer_count, "maxViewers": viewer_limit}
+    if active:
+        try:
+            monitors = json.loads(subprocess.check_output(["hyprctl", "-j", "monitors"], text=True))
+            selected = next((m for m in monitors if m.get("name") == result["output"]), None)
+            if selected:
+                result["resolution"] = f"{selected.get('width', 0)}x{selected.get('height', 0)}"
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            pass
+        result["password"] = session_password
+        for line in subprocess.check_output(["ip", "-o", "addr", "show"], text=True).splitlines():
+            fields = line.split()
+            if "inet" not in fields and "inet6" not in fields:
+                continue
+            ix = fields.index("inet") if "inet" in fields else fields.index("inet6")
+            addr = fields[ix + 1].split("/", 1)[0].split("%", 1)[0]
+            if addr == "::1" or addr.startswith("127.") or addr.startswith("fe80:"):
+                continue
+            result["addresses"].append(addr)
+        result["addresses"] = sorted(set(result["addresses"]))
+        base = [f"http://{f'[{a}]' if ':' in a else a}:{config['port']}/" for a in result["addresses"]]
+        result["links"] = [f"{url}?password={quote(result['password'], safe='')}" for url in base] if auth_mode != "none" else base
+    print(json.dumps(result, ensure_ascii=False))
+
+
+def update_active_session(args):
+    pids = child_pids()
+    if not alive(pids.get("wayvnc")) or not alive(pids.get("websockify")):
+        raise SystemExit("当前没有正在运行的投屏会话")
+    if args.command == "set-output":
+        try:
+            monitors = json.loads(subprocess.check_output(["hyprctl", "-j", "monitors"], text=True))
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            raise SystemExit("无法读取 Hyprland 显示器列表")
+        names = {m.get("name") for m in monitors}
+        if args.output not in names:
+            raise SystemExit(f"找不到显示器：{args.output}")
+        result = subprocess.run(["wayvncctl", "output-set", args.output], text=True, capture_output=True)
+        if result.returncode:
+            raise SystemExit((result.stderr or result.stdout or "切换显示器失败").strip())
+        pids["output"] = args.output
+    elif args.command == "set-preset":
+        pids["preset"] = args.preset
+    else:
+        pids["debug"] = args.enabled == "on"
+    PIDFILE.write_text(json.dumps(pids))
+    PIDFILE.chmod(0o600)
+    write_quality_state(pids.get("preset", config_read()["preset"]), pids.get("debug", False), pids.get("authMode", read_session_auth()[0]))
+    session_status()
+
+
+def dependency_report(_args=None):
+    novnc_root = Path("/usr/share/webapps/novnc")
+    checks = [
+        {"name": "WayVNC", "package": "wayvnc", "available": shutil.which("wayvnc") is not None},
+        {"name": "noVNC", "package": "novnc", "available": (novnc_root / "core/rfb.js").is_file()},
+        {"name": "Websockify", "package": "websockify", "available": shutil.which("websockify") is not None},
+        {"name": "Local clipboard copy (wl-copy)", "package": "wl-clipboard", "available": shutil.which("wl-copy") is not None},
+    ]
+    missing = [item for item in checks if not item["available"]]
+    helper = shutil.which("yay") or shutil.which("paru")
+    install_command = f"{Path(helper).name} -S --needed wayvnc novnc websockify wl-clipboard" if helper else "sudo pacman -S --needed wayvnc wl-clipboard"
+    print(json.dumps({
+        "ready": not missing,
+        "checks": checks,
+        "missing": missing,
+        "installCommand": install_command,
+        "aurNote": "" if helper else "novnc 和 websockify 位于 AUR；请先配置 yay 或 paru，再安装这两个包。",
+    }, ensure_ascii=False))
+
+
+def force_close_owned(args):
+    listeners = port_listeners(args.port)
+    processes = owned_processes()
+    has_owned_processes = any(processes.values())
+    if not listeners and not has_owned_processes:
+        print(json.dumps({"ok": True, "port": args.port, "closed": False}))
+        return
+    if listeners and not all(item["owned"] for item in listeners):
+        names = ", ".join(f"{item['name']} (PID {item['pid']})" for item in listeners)
+        print(json.dumps({"ok": False, "port": args.port, "owners": listeners}, ensure_ascii=False))
+        raise SystemExit(f"TCP {args.port} 由其他进程占用：{names}。请停止该进程或更换投屏端口。")
+    stop(argparse.Namespace(quiet=True))
+    remaining = port_listeners(args.port)
+    remaining_processes = owned_processes()
+    if any(item["owned"] for item in remaining) or any(remaining_processes.values()):
+        raise SystemExit(f"Omarchy Cast 的 TCP {args.port} 监听仍未退出")
+    print(json.dumps({"ok": True, "port": args.port, "closed": True}))
+
+
+def configure(args):
+    config = config_read()
+    if args.stdin_json:
+        try:
+            settings = json.loads(sys.stdin.read())
+        except (ValueError, TypeError):
+            raise SystemExit("无法读取设置 JSON")
+        if not isinstance(settings, dict):
+            raise SystemExit("设置必须是 JSON 对象")
+    else:
+        settings = {
+            "port": args.port,
+            "output": args.output,
+            "preset": args.preset,
+            "auth_mode": args.auth_mode,
+        }
+    if settings.get("port") is not None:
+        try:
+            port = int(settings["port"])
+        except (TypeError, ValueError):
+            raise SystemExit("端口必须是数字")
+        if not 1024 <= port <= 65535:
+            raise SystemExit("端口范围必须是 1024–65535")
+        config["port"] = port
+    if settings.get("output") is not None:
+        config["output"] = str(settings["output"])
+    if settings.get("preset") is not None:
+        if settings["preset"] not in ("1K", "2K", "3K", "4K", "original"):
+            raise SystemExit("画质预设无效")
+        config["preset"] = settings["preset"]
+    if settings.get("auth_mode") is not None:
+        if settings["auth_mode"] not in ("random", "custom", "none"):
+            raise SystemExit("认证模式无效")
+        config["auth_mode"] = settings["auth_mode"]
+    if "custom_password" in settings:
+        if not isinstance(settings["custom_password"], str):
+            raise SystemExit("自定义密码必须是文本")
+        config["custom_password"] = settings["custom_password"]
+    if settings.get("max_viewers") is not None:
+        try:
+            max_viewers = int(settings["max_viewers"])
+        except (TypeError, ValueError):
+            raise SystemExit("同时观看人数上限必须是数字")
+        if not 1 <= max_viewers <= 8:
+            raise SystemExit("同时观看人数上限范围必须是 1–8")
+        config["max_viewers"] = max_viewers
+    if config["auth_mode"] == "custom" and config["custom_password"] == "":
+        raise SystemExit("自定义密码不能为空；如不需要密码，请选择无密码模式")
+    save_config(config)
+    result = dict(config)
+    result["custom_password_set"] = bool(result.pop("custom_password", ""))
+    print(json.dumps(result, ensure_ascii=False))
+
+
+def start(args):
+    runtime_setup()
+    stop(argparse.Namespace(quiet=True))
+    port = config_read()["port"]
+    if args.port:
+        port = int(args.port)
+        if not 1024 <= port <= 65535:
+            raise SystemExit("端口范围必须是 1024–65535")
+        save_config({"port": port})
+    dependencies = json.loads(subprocess.check_output([sys.argv[0], "doctor"], text=True))
+    if not dependencies["ready"]:
+        raise SystemExit("缺少依赖。请先运行：" + dependencies["installCommand"])
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        raise SystemExit("找不到 Wayland 会话；请从图形桌面启动 Omarchy Cast")
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):
+        raise SystemExit("找不到 Hyprland 会话；请从 Omarchy 图形桌面启动")
+    if port_listeners(port) or not port_bindable(port):
+        port_conflict(port)
+
+    try:
+        monitors = json.loads(subprocess.check_output(["hyprctl", "-j", "monitors"], text=True))
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        raise SystemExit("无法读取 Hyprland 显示器列表")
+    outputs = [m.get("name") for m in monitors if m.get("name")]
+    if not outputs:
+        raise SystemExit("没有可共享的显示器")
+    preferred_output = args.output or config_read()["output"]
+    output = preferred_output if preferred_output in outputs else outputs[0]
+    preset = args.preset or config_read()["preset"]
+    settings = config_read()
+    auth_mode = settings["auth_mode"]
+    if auth_mode == "random":
+        password = f"{secrets.randbelow(1_000_000):06d}"
+    elif auth_mode == "custom":
+        password = settings["custom_password"]
+        if password == "":
+            raise SystemExit("自定义密码不能为空；请在设置中填写密码或选择无密码")
+    else:
+        password = ""
+
+    novnc = Path("/usr/share/webapps/novnc")
+    if not (novnc / "core/rfb.js").is_file():
+        raise SystemExit("找不到 noVNC 文件（/usr/share/webapps/novnc/core/rfb.js）")
+    # Reuse the packaged noVNC modules without copying or modifying them.
+    for directory in ("core", "vendor"):
+        link = WEB / directory
+        try:
+            link.unlink()
+        except FileNotFoundError:
+            pass
+        link.symlink_to(novnc / directory, target_is_directory=True)
+
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT / "scripts") + os.pathsep + env.get("PYTHONPATH", "")
+    env["OMARCHY_CAST_PIDFILE"] = str(PIDFILE)
+    reject_log = open(LOGDIR / "reject-viewer.log", "ab", buffering=0)
+    rejector = subprocess.Popen(
+        [sys.executable, str(ROOT / "scripts" / "reject_viewer.py")],
+        env=env, stdout=subprocess.PIPE, stderr=reject_log, start_new_session=True)
+    try:
+        reject_port = int(rejector.stdout.readline().decode("ascii").strip())
+    except (ValueError, OSError):
+        rejector.terminate()
+        raise SystemExit(f"投屏人数已满提示服务启动失败，请查看 {LOGDIR / 'reject-viewer.log'}")
+    write_session_auth(auth_mode, password)
+    token_data = json.loads(TOKENFILE.read_text(encoding="utf-8"))
+    token_data["max_viewers"] = settings["max_viewers"]
+    token_data["full_reject_port"] = reject_port
+    TOKENFILE.write_text(json.dumps(token_data, ensure_ascii=False) + "\n", encoding="utf-8")
+    TOKENFILE.chmod(0o600)
+    web_log = open(LOGDIR / "websockify.log", "ab", buffering=0)
+    vnc_log = open(LOGDIR / "wayvnc.log", "ab", buffering=0)
+    vnc = subprocess.Popen(["wayvnc", "--disable-input", "--max-fps", "30", "--output", output, "127.0.0.1:5900"], env=env, stdout=vnc_log, stderr=vnc_log, start_new_session=True)
+    time.sleep(0.7)
+    if vnc.poll() is not None:
+        os.killpg(rejector.pid, 15)
+        TOKENFILE.unlink(missing_ok=True)
+        raise SystemExit(f"WayVNC 启动失败，请查看 {LOGDIR / 'wayvnc.log'}")
+    web = subprocess.Popen(["websockify", f"--web={WEB}", "--token-plugin=cast_auth.SessionToken", f"--token-source={TOKENFILE}", str(port)], env=env, stdout=web_log, stderr=web_log, start_new_session=True)
+    time.sleep(0.5)
+    if web.poll() is not None:
+        os.killpg(vnc.pid, 15)
+        os.killpg(rejector.pid, 15)
+        TOKENFILE.unlink(missing_ok=True)
+        raise SystemExit(f"Websockify 启动失败，请查看 {LOGDIR / 'websockify.log'}")
+    PIDFILE.write_text(json.dumps({"wayvnc": vnc.pid, "websockify": web.pid, "rejectViewer": rejector.pid, "output": output, "preset": preset, "debug": False, "authMode": auth_mode, "maxViewers": settings["max_viewers"]}))
+    PIDFILE.chmod(0o600)
+    write_quality_state(preset, False, auth_mode)
+    # Print the status object directly for the graphical panel.
+    addresses = []
+    for line in subprocess.check_output(["ip", "-o", "addr", "show"], text=True).splitlines():
+        fields = line.split()
+        if "inet" in fields or "inet6" in fields:
+            ix = fields.index("inet") if "inet" in fields else fields.index("inet6")
+            addr = fields[ix + 1].split("/", 1)[0].split("%", 1)[0]
+            if addr != "::1" and not addr.startswith("127.") and not addr.startswith("fe80:"):
+                addresses.append(addr)
+    addresses = sorted(set(addresses))
+    base = [f"http://{f'[{a}]' if ':' in a else a}:{port}/" for a in addresses]
+    links = [f"{url}?password={quote(password, safe='')}" for url in base] if auth_mode != "none" else base
+    print(json.dumps({"running": True, "port": port, "output": output, "preset": preset, "password": password, "authMode": auth_mode, "addresses": addresses, "links": links, "viewerCount": 0, "maxViewers": settings["max_viewers"]}, ensure_ascii=False))
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="omarchy-cast")
+    sub = parser.add_subparsers(dest="command", required=True)
+    s = sub.add_parser("start")
+    s.add_argument("--output")
+    s.add_argument("--preset", choices=("1K", "2K", "3K", "4K", "original"))
+    s.add_argument("--port", type=int)
+    s.set_defaults(func=start)
+    stop_parser = sub.add_parser("stop")
+    stop_parser.add_argument("--quiet", action="store_true")
+    stop_parser.set_defaults(func=stop)
+    sub.add_parser("status").set_defaults(func=session_status)
+    sub.add_parser("doctor").set_defaults(func=dependency_report)
+    reclaim = sub.add_parser("force-close-owned")
+    reclaim.add_argument("--port", type=int, required=True)
+    reclaim.set_defaults(func=force_close_owned)
+    sub.add_parser("config").set_defaults(func=lambda a: print(json.dumps(config_read(), ensure_ascii=False)))
+    cfg = sub.add_parser("configure")
+    cfg.add_argument("--port", type=int)
+    cfg.add_argument("--output")
+    cfg.add_argument("--preset", choices=("1K", "2K", "3K", "4K", "original"))
+    cfg.add_argument("--auth-mode", choices=("random", "custom", "none"))
+    cfg.add_argument("--stdin-json", action="store_true")
+    cfg.set_defaults(func=configure)
+    c = sub.add_parser("set-port")
+    c.add_argument("port", type=int)
+    c.set_defaults(func=lambda a: configure(argparse.Namespace(port=a.port, output=None, preset=None, auth_mode=None, stdin_json=False)))
+    m = sub.add_parser("monitors")
+    m.set_defaults(func=lambda a: print(json.dumps(json.loads(subprocess.check_output(["hyprctl", "-j", "monitors"], text=True)), ensure_ascii=False)))
+    o = sub.add_parser("set-output")
+    o.add_argument("output")
+    o.set_defaults(func=update_active_session)
+    p = sub.add_parser("set-preset")
+    p.add_argument("preset", choices=("1K", "2K", "3K", "4K", "original"))
+    p.set_defaults(func=update_active_session)
+    d = sub.add_parser("set-debug")
+    d.add_argument("enabled", choices=("on", "off"))
+    d.set_defaults(func=update_active_session)
+    args = parser.parse_args()
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

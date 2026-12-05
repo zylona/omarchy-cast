@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Omarchy Cast</title>
+  <style>
+    :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #101114; color: #eee; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; }
+    button, input { font:inherit; color:inherit; background:#292c33; border:1px solid #444852; border-radius:.4rem; padding:.5rem .75rem; }
+    button { cursor:pointer; }
+    .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+    #stage { display:grid; place-items:center; width:100vw; height:100vh; height:100dvh; min-width:0; min-height:0; overflow:hidden; }
+    #screen { width:100%; height:100%; min-width:0; min-height:0; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+    #screen canvas { display:block; max-width:100%; max-height:100%; object-fit:contain; }
+    #gate { width:min(27rem, calc(100vw - 2rem)); padding:1.6rem; border:1px solid #343943; border-radius:1rem; background:linear-gradient(145deg, #1d2027, #15171c 78%); box-shadow:0 24px 80px #0008; }
+    .brand { display:flex; align-items:center; gap:.85rem; margin-bottom:1.35rem; }
+    .brand-mark { width:3rem; height:3rem; flex:none; display:grid; place-items:center; border:1px solid #ffffff20; border-radius:.85rem; background:linear-gradient(145deg,#293b36,#20252a); color:#a5f0bd; box-shadow:inset 0 1px #ffffff12; }
+    .brand-mark svg { width:1.8rem; height:1.8rem; }
+    .brand-copy { min-width:0; }
+    .brand-kicker { margin:0 0 .1rem; color:#98a39f; font-size:.66rem; font-weight:700; letter-spacing:.16em; }
+    .brand-title { margin:0; color:#f5f7f6; font-size:1.3rem; font-weight:680; letter-spacing:-.035em; line-height:1.2; }
+    .brand-byline { margin:.18rem 0 0; color:#9aa0aa; font-size:.78rem; }
+    .gate-rule { height:1px; margin:0 0 1.15rem; background:linear-gradient(90deg,#ffffff1b,transparent); }
+    #gate h2 { margin:0 0 .55rem; font-size:1.05rem; font-weight:620; }
+    #gate p { color:#bbc0ca; line-height:1.55; }
+    #gate .instructions { margin:.35rem 0 1rem; font-size:.9rem; }
+    #gate form { display:flex; gap:.55rem; }
+    #password { width:10rem; letter-spacing:.12em; }
+    #authForm button { flex:1; border-color:#4b8561; background:#315f43; font-weight:650; }
+    #authForm button:hover { background:#39734f; }
+    #error { color:#ff8585; min-height:1.4em; font-size:.86rem; }
+    #debugOverlay { position:fixed; z-index:5; top:1rem; left:1rem; max-width:min(30rem, calc(100vw - 2rem)); color:rgba(255,255,255,.82); font:500 13px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; letter-spacing:.01em; white-space:pre-wrap; pointer-events:none; text-shadow:0 1px 3px #000, 0 0 8px #000b; }
+  </style>
+</head>
+<body>
+  <span id="status" class="sr-only" role="status">等待认证 / Waiting for authentication</span>
+  <main id="stage">
+    <section id="gate" hidden>
+      <header class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" fill="none">
+            <rect x="4.5" y="6" width="23" height="16" rx="3.5" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M12 27h8M16 22v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M10 15.5a8.5 8.5 0 0 1 12 0M13 18a4.3 4.3 0 0 1 6 0" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <circle cx="16" cy="20.5" r="1" fill="currentColor"/>
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <p class="brand-kicker">局域网投屏 · LOCAL SCREEN SHARING</p>
+          <h1 class="brand-title">Omarchy Cast</h1>
+          <p class="brand-byline">by zylona</p>
+        </div>
+      </header>
+      <div class="gate-rule"></div>
+      <h2>连接投屏 <span aria-hidden="true">/</span> Connect to screen sharing</h2>
+      <p class="instructions">输入发送端显示的访问密码。认证成功后即可观看，共享内容为只读。<br>Enter the access password shown on the sender. After authentication, you can watch the screen in view-only mode.</p>
+      <form id="authForm"><input id="password" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="密码 / Code"><button>连接 / Connect</button></form>
+      <p id="error" aria-live="polite"></p>
+    </section>
+    <div id="screen" hidden></div>
+  </main>
+  <output id="debugOverlay" hidden aria-live="polite"></output>
+  <script type="module">
+    import RFB from './core/rfb.js';
+    const query = new URLSearchParams(location.search);
+    const status = document.querySelector('#status');
+    const error = document.querySelector('#error');
+    const gate = document.querySelector('#gate');
+    const screen = document.querySelector('#screen');
+    const debugOverlay = document.querySelector('#debugOverlay');
+    let client = null;
+    let activePreset = "original";
+    let authMode = "random";
+    let debugEnabled = false;
+    let controlRtt = null;
+    let qualityTimer = null;
+    const qualityLevels = { '1K': 4, '2K': 6, '3K': 7, '4K': 8, original: 9 };
+
+    function applyQuality(preset) {
+      if (!Object.hasOwn(qualityLevels, preset)) return;
+      activePreset = preset;
+      if (!client) return;
+      const quality = qualityLevels[preset];
+      client.qualityLevel = quality;
+      client.compressionLevel = Math.max(0, 9 - quality);
+    }
+
+    function updateDebugOverlay() {
+      debugOverlay.hidden = !debugEnabled || !client;
+      if (debugOverlay.hidden) return;
+      const connected = client._rfbConnectionState === 'connected';
+      const width = client._fbWidth || 0;
+      const height = client._fbHeight || 0;
+      debugOverlay.textContent = [
+        `连接状态 / Connection: ${connected ? '已连接 / Connected' : '连接中 / Connecting'}`,
+        `源分辨率 / Source resolution: ${width} × ${height}`,
+        `服务端画质 / Sender quality: ${activePreset}`,
+        `HTTP 控制通道往返 / HTTP control round trip: ${controlRtt === null ? '采集中 / Measuring…' : `${controlRtt} ms`}`
+      ].join('\n');
+    }
+
+    async function readServerQuality() {
+      const startedAt = performance.now();
+      try {
+        const response = await fetch(`/quality.json?ts=${Date.now()}`, { cache: 'no-store' });
+        if (!response.ok) return;
+        controlRtt = Math.round(performance.now() - startedAt);
+        const data = await response.json();
+        if (typeof data.preset === 'string' && data.preset !== activePreset)
+          applyQuality(data.preset);
+        if (typeof data.authMode === 'string' && ['random', 'custom', 'none'].includes(data.authMode))
+          authMode = data.authMode;
+        if (typeof data.debug === 'boolean') debugEnabled = data.debug;
+        updateDebugOverlay();
+      } catch (_) { /* a brief poll failure must not disconnect the viewer */ }
+    }
+
+    async function connect(code) {
+      error.textContent = '';
+      status.textContent = '正在连接… / Connecting…';
+      await readServerQuality();
+      const wsToken = authMode === 'none' ? 'no-password'
+        : code;
+      const ws = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/websockify?token=${encodeURIComponent(wsToken)}`;
+      screen.hidden = false;
+      gate.hidden = true;
+      client = new RFB(screen, ws);
+      client.viewOnly = true;
+      client.resizeSession = false;
+      client.scaleViewport = true;
+      // Quality is controlled by the sender through quality.json. Keep the
+      // receiver viewport independent and scale the framebuffer uniformly.
+      applyQuality(activePreset);
+      client.addEventListener('connect', () => {
+        status.textContent = `已连接 · 只读 · ${client._fbWidth}×${client._fbHeight} / Connected · View only · ${client._fbWidth}×${client._fbHeight}`;
+        updateDebugOverlay();
+        clearInterval(qualityTimer);
+        qualityTimer = setInterval(readServerQuality, 750);
+      });
+      client.addEventListener('serververification', updateDebugOverlay);
+      client.addEventListener('securityfailure', event => {
+        const reason = String(event.detail?.reason || '');
+        if (reason.includes('viewer limit reached')) {
+          error.textContent = '观看人数已满，请稍后重试。 / Viewer limit reached. Try again later.';
+        } else {
+          error.textContent = '密码错误或认证失败，请检查访问密码。 / Authentication failed. Check the access password.';
+        }
+      });
+      client.addEventListener('disconnect', event => {
+        clearInterval(qualityTimer);
+        qualityTimer = null;
+        status.textContent = event.detail.clean ? '连接已关闭 / Connection closed' : '连接中断 / Connection lost';
+        debugOverlay.hidden = true;
+        if (!event.detail.clean && !error.textContent) error.textContent = authMode === 'none'
+          ? '无法连接，请确认投屏服务和网络。 / Could not connect. Check the sharing service and network.'
+          : '认证失败或无法连接，请检查访问密码和投屏状态。 / Authentication failed or connection unavailable. Check the password and sharing status.';
+        gate.hidden = false;
+        screen.hidden = true;
+      });
+      // Remove the short-lived secret from the address bar after opening the
+      // WebSocket. The browser has already used it for the authenticated path.
+      history.replaceState(null, '', location.pathname);
+    }
+    document.querySelector('#authForm').addEventListener('submit', event => {
+      event.preventDefault();
+      connect(document.querySelector('#password').value);
+    });
+    async function initialize() {
+      await readServerQuality();
+      if (authMode === 'none') connect('');
+      else {
+        gate.hidden = false;
+        if (query.has('password')) connect(query.get('password'));
+      }
+    }
+    initialize();
+  </script>
+</body>
+</html>

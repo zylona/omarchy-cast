@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "local.omarchy-cast",
+  "name": "Omarchy Cast",
+  "version": "0.3.0",
+  "author": "Omarchy Cast",
+  "description": "Start a read-only local network screen share",
+  "kinds": ["bar-widget", "panel"],
+  "entryPoints": { "barWidget": "BarWidget.qml", "panel": "Settings.qml" },
+  "barWidget": {
+    "displayName": "Cast",
+    "description": "Manage local screen sharing",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
