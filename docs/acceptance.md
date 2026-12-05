@@ -49,7 +49,7 @@ The security review requested encryption, peer-scoped authentication throttling,
 - The full-viewer rejection endpoint accepts at most eight concurrent handshakes, uses a three-second socket timeout, and immediately closes connections above its worker cap.
 - WayVNC and Websockify output is streamed through a bounded log runner. Each active log is capped at 2 MiB with three rotated backups (8 MiB total maximum per service log). The rejection helper writes no persistent log.
 - Local checks passed on the previous TLS-default implementation: Python compilation and JSON parsing; isolated peer-throttle behavior; IPv4/IPv6 certificate SAN and key permissions; Websockify 0.13.0 wrapper import and TLS CLI options; peer-IP propagation; HTTPS page request and plaintext rejection; log rotation; bounded rejection endpoint timeout; Omarchy manifest validation and bar rendering.
-- At the time this note was first written, acceptance for the revised transport flow had not been repeated; see the completed VM retest below.
+- At the time this note was first written, acceptance for the revised transport flow had not been repeated; see the completed VM retest below. This HTTP-default retest records the prior behavior and is superseded by the marketplace follow-up below.
 
 ## HTTP-default sender notices and VM retest
 
@@ -62,3 +62,15 @@ The security review requested encryption, peer-scoped authentication throttling,
 - Optional HTTPS start returned a direct HTTPS link without a password, generated a session certificate and sender fingerprint, and served the receiver page over TLS (checked with `curl -k`, HTTP 200). The receiver stays on the same password form; the browser's normal self-signed certificate warning remains.
 - Stopped both sessions. TCP 5900 and 6080 listeners, the session token, and the temporary TLS certificate were removed. Restored the VM's persistent setting to HTTP (`tls_enabled=false`) and left the service stopped.
 - The VM's WayVNC log reported that capture was paused because its output was off. The protocol connection and framebuffer dimensions passed, but this run did not independently verify visible desktop pixels. The user had previously passed manual visual acceptance on this VM.
+
+## Marketplace follow-up: HTTPS default and required receiver confirmation
+
+The marketplace reviewer requested encrypted transport by default and a receiver-side certificate identity check before password entry or stream start. The implementation now defaults new configurations to HTTPS and migrates an unconfirmed legacy HTTP default to HTTPS. HTTP remains available only after explicit selection in Settings and continues to show sender-side warnings. For HTTPS, the receiver hides the password form until the viewer confirms they obtained the sender fingerprint through a separate trusted channel and compared it with browser certificate details. The browser certificate itself is not exposed to page JavaScript; this is a manual confirmation gate, not an automatic certificate comparison.
+
+VM acceptance for this follow-up:
+
+- Confirmed a fresh configuration and a legacy unconfirmed `tls_enabled=false` configuration both resolve to HTTPS. A saved `transport_user_selected=true` HTTP preference remains HTTP.
+- Deployed the update to the Omarchy VM, validated the plugin manifest, and reloaded the plugin. The VM's existing HTTPS setting was retained.
+- Started HTTPS on the VM. The receiver opened the HTTPS URL without a password in it. Chromium showed the certificate gate with the password form hidden. Submitting before confirmation left the stream disconnected; after checking the confirmation, the password form appeared and the viewer connected read-only at 1280×800.
+- Explicitly selected HTTP in the VM configuration and started a session. The receiver showed no certificate gate, prefilled the password from the URL fragment, and connected read-only at 1280×800.
+- Stopped both sessions, verified the HTTPS key/certificate and listener ports were cleared, restored the VM's HTTPS preference, and left sharing stopped. Chromium automated the confirmation checkbox; the viewer's comparison of browser certificate details with the separately conveyed fingerprint remains a human action by design.

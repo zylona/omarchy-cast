@@ -26,7 +26,7 @@ Item {
   property string authMode: "random"
   property string customPassword: ""
   property string maxViewersValue: "1"
-  property string transportMode: "http"
+  property string transportMode: "tls"
   property string message: ""
   property var outputOptions: []
 
@@ -120,7 +120,7 @@ Item {
         root.authMode = data.auth_mode || "random"
         root.customPassword = data.custom_password || ""
         root.maxViewersValue = String(data.max_viewers || 1)
-        root.transportMode = data.tls_enabled === true ? "tls" : "http"
+        root.transportMode = data.tls_enabled === false ? "http" : "tls"
       } catch (e) {}
     }
   }

@@ -2,7 +2,7 @@
 
 **Browser-based, local-network screen sharing for Omarchy and Hyprland.** Start a session from the Omarchy bar, share a link, and let viewers watch in a modern browser. Viewers do not install an application, extension, or driver.
 
-Omarchy Cast is optimized for quick, short-lived sharing on a trusted local network. The service runs only after the sender starts it, and the bar icon clearly marks an active session. HTTP is the default for frictionless receiver access; HTTPS is optional.
+Omarchy Cast is optimized for quick, short-lived sharing on a trusted local network. The service runs only after the sender starts it, and the bar icon clearly marks an active session. HTTPS is the default; HTTP is available only after the sender explicitly opts in through Settings.
 
 [简体中文](README.zh-CN.md)
 
@@ -32,7 +32,7 @@ Hyprland output
    WayVNC ── RFB on 127.0.0.1:5900
       ▲
       │ authenticated proxy
- Websockify ── HTTP + WebSocket by default; optional HTTPS + WSS
+ Websockify ── HTTPS + WSS by default; HTTP + WebSocket by explicit opt-in
       │
       ├── static receiver page and noVNC client
       └── browser viewers (up to the configured limit)
@@ -113,9 +113,9 @@ Uninstall keeps the user's settings and logs. To remove them too, delete `~/.con
 ## Use
 
 1. Open the **Cast** icon on the Omarchy bar.
-2. Check the selected transport and its notice in the control card. HTTP shows a plaintext warning and **Start over HTTP**; HTTPS shows an encryption notice and **Start over HTTPS**. Sharing starts only when you press the matching button.
+2. HTTPS is selected by default. The card shows an encryption notice and **Start over HTTPS**. To use plaintext HTTP, first select HTTP in Settings; the card then shows a warning and **Start over HTTP**. Sharing starts only when you press the matching button.
 3. Share one of the direct LAN links shown in the card.
-4. Viewers open the link in their browser and press **Connect**. In HTTP mode, the link can prefill the password. HTTPS uses a self-signed certificate, so browsers show their normal certificate warning; the sender also displays its fingerprint as an optional reference. Viewers can use the browser's own fullscreen control; the receiver does not provide remote input.
+4. Viewers open the link in their browser. For HTTPS, browsers show a warning for the session's self-signed certificate. Before the password form appears, viewers must obtain the sender's SHA-256 fingerprint through a separate trusted channel, compare it with the certificate details shown by the browser, and confirm the comparison. In HTTP mode, selected explicitly in Settings, the link can prefill the password. Viewers can use the browser's own fullscreen control; the receiver does not provide remote input.
 5. The panel shows active viewers and the configured maximum. Use **Stop sharing** to end the session and invalidate its session credential.
 
 Right-click the bar icon or use **Settings** to configure persistent defaults. The default service port is **6080**. Changing the port takes effect on the next session. The active session continues to use the settings with which it was started.
@@ -139,10 +139,12 @@ The service listens on the configured TCP port, default **6080**. Allow inbound 
 ## Security and privacy
 
 - WayVNC listens on loopback and runs with remote input disabled.
-- Omarchy Cast is intended for brief presentations on a trusted local network. HTTP is the default and does not encrypt the password or screen stream; other devices on the network may observe them. The sender clearly labels the HTTP start action and shows a warning before and during sharing.
+- Omarchy Cast is intended for brief presentations on a trusted local network. HTTPS is the default and encrypts the password and screen stream in transit. Each session uses a self-signed certificate, so browsers show their normal certificate warning.
+- A saved HTTP value from an older release that defaulted to HTTP is treated as HTTPS on upgrade. Select HTTP again in Settings to explicitly opt in.
+- Before revealing the password form, the HTTPS receiver page requires viewers to confirm that they obtained the sender's SHA-256 fingerprint through a separate trusted channel and compared it with the browser's certificate details. The app cannot inspect the browser's certificate details itself; the checkbox records the viewer's manual confirmation. If the fingerprints differ or cannot be checked, do not continue.
+- HTTP is unencrypted and available only after the sender explicitly selects it in Settings. The sender labels the start action and warns before and during the session. Other devices on the network may observe the password and screen stream.
 - In HTTP mode, the password can be placed in the URL fragment for convenience. Browsers do not send fragments in the initial page request; the receiver submits the password only when the viewer presses Connect. The later WebSocket authentication and screen stream remain unencrypted.
-- HTTPS is optional and encrypts the connection, but uses a session self-signed certificate. Browsers show their normal certificate warning. The sender displays the certificate's SHA-256 fingerprint as an optional reference; the app does not require viewers to verify it.
-- In an in-person meeting, viewers may recognize the shared content by looking at the sender's display. This helps identify what is being presented, but does not authenticate the network connection or the certificate. If certificate identity matters, compare the fingerprint through a separate trusted channel before entering the password.
+- In an in-person meeting, viewers may recognize the shared content by looking at the sender's display. This identifies the presentation content, but does not authenticate the network connection or certificate; the HTTPS fingerprint check is still required.
 - Custom passwords are stored in the user's Omarchy Cast configuration with private file permissions. Use a short-lived random password when appropriate for a meeting.
 - A no-password session allows any reachable device to try to watch, up to the configured limit.
 - The app does not set firewall rules, create tunnels, or expose a cloud endpoint.

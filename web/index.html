@@ -9,11 +9,13 @@
     :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #101114; color: #eee; }
     * { box-sizing: border-box; }
     [hidden] { display:none!important; }
-    body { margin: 0; min-height: 100vh; overflow:hidden; }
+    body { margin: 0; min-height: 100vh; }
     button, input { font:inherit; color:inherit; background:#292c33; border:1px solid #444852; border-radius:.4rem; padding:.5rem .75rem; }
     button { cursor:pointer; }
     .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
-    #stage { display:grid; place-items:center; width:100%; height:100vh; height:100dvh; min-width:0; min-height:0; overflow:hidden; }
+    #stage { display:grid; place-items:center; width:100%; min-width:0; min-height:100vh; min-height:100dvh; padding:1.25rem 0; }
+    body.viewing { overflow:hidden; }
+    body.viewing #stage { height:100vh; height:100dvh; min-height:0; padding:0; overflow:hidden; }
     #screen { width:100%; height:100%; min-width:0; min-height:0; display:flex; align-items:center; justify-content:center; overflow:hidden; }
     #screen canvas { display:block; max-width:100%; max-height:100%; object-fit:contain; }
     #gate { width:min(27rem, calc(100vw - 2rem)); padding:1.6rem; border:1px solid #343943; border-radius:1rem; background:linear-gradient(145deg, #1d2027, #15171c 78%); box-shadow:0 24px 80px #0008; }
@@ -28,6 +30,10 @@
     #gate h2 { margin:0 0 .55rem; font-size:1.05rem; font-weight:620; }
     #gate p { color:#bbc0ca; line-height:1.55; }
     #gate .instructions { margin:.35rem 0 1rem; font-size:.9rem; }
+    #certificateGate { margin:0 0 1rem; }
+    #certificateNotice { margin:0 0 .7rem; padding:.7rem .8rem; border:1px solid #53688a; border-radius:.6rem; background:#202a38; color:#d5dfef!important; font-size:.84rem; line-height:1.5; }
+    #certificateConfirm { display:flex; align-items:flex-start; gap:.55rem; color:#d9dedb; font-size:.84rem; line-height:1.45; }
+    #certificateVerified { flex:none; margin:.18rem 0 0; accent-color:#8dd49f; }
     #gate form { display:flex; gap:.55rem; }
     #password { width:10rem; letter-spacing:.12em; }
     #authForm button { flex:1; border-color:#4b8561; background:#315f43; font-weight:650; }
@@ -57,8 +63,12 @@
       </header>
       <div class="gate-rule"></div>
       <h2>连接投屏 <span aria-hidden="true">/</span> Connect to screen sharing</h2>
-      <p class="instructions">输入发送端显示的访问密码。认证成功后即可观看，共享内容为只读。<br>Enter the access password shown on the sender. After authentication, you can watch the screen in view-only mode.</p>
-      <form id="authForm"><input id="password" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="密码 / Code"><button id="connectButton">连接 / Connect</button></form>
+      <p class="instructions">使用发送端提供的访问密码。认证成功后可只读观看。<br>Use the access password from the sender. Authentication grants view-only access.</p>
+      <section id="certificateGate" hidden>
+        <p id="certificateNotice">自签名证书会触发浏览器警告。输入密码前，请通过可信渠道取得发送端 SHA-256 指纹，并与浏览器证书详情比对。无法确认一致时请停止。<br>Browsers warn for this self-signed certificate. Before entering a password, get the sender's SHA-256 fingerprint through a trusted channel and compare it with the browser certificate details. Stop if you cannot confirm a match.</p>
+        <label id="certificateConfirm"><input id="certificateVerified" type="checkbox">我已通过可信渠道取得指纹，并确认它与浏览器证书详情一致。<br>I obtained the fingerprint through a trusted channel and confirmed it matches the browser certificate details.</label>
+      </section>
+      <form id="authForm" hidden><input id="password" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="密码 / Code"><button id="connectButton">连接 / Connect</button></form>
       <p id="error" aria-live="polite"></p>
     </section>
     <div id="screen" hidden></div>
@@ -74,6 +84,8 @@
     const passwordField = document.querySelector('#password');
     const authForm = document.querySelector('#authForm');
     const connectButton = document.querySelector('#connectButton');
+    const certificateGate = document.querySelector('#certificateGate');
+    const certificateVerified = document.querySelector('#certificateVerified');
     const fragment = new URLSearchParams(location.hash.startsWith('#') ? location.hash.slice(1) : location.hash);
     let client = null;
     let activePreset = "original";
@@ -131,6 +143,7 @@
       const ws = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/websockify?token=${encodeURIComponent(wsToken)}`;
       screen.hidden = false;
       gate.hidden = true;
+      document.body.classList.add('viewing');
       client = new RFB(screen, ws);
       client.viewOnly = true;
       client.resizeSession = false;
@@ -161,6 +174,7 @@
         if (!event.detail.clean && !error.textContent) error.textContent = authMode === 'none'
           ? '无法连接，请确认投屏服务和网络。 / Could not connect. Check the sharing service and network.'
           : '认证失败或无法连接，请检查访问密码和投屏状态。 / Authentication failed or connection unavailable. Check the password and sharing status.';
+        document.body.classList.remove('viewing');
         gate.hidden = false;
         screen.hidden = true;
       });
@@ -170,12 +184,20 @@
     }
     authForm.addEventListener('submit', event => {
       event.preventDefault();
+      if (location.protocol === 'https:' && !certificateVerified.checked) return;
       connect(passwordField.value);
+    });
+    certificateVerified.addEventListener('change', () => {
+      authForm.hidden = location.protocol === 'https:' && !certificateVerified.checked;
+      if (authForm.hidden) passwordField.value = '';
     });
     async function initialize() {
       await readServerQuality();
       gate.hidden = false;
-      passwordField.value = location.protocol === 'https:' ? '' : (fragment.get('password') || '');
+      const httpsPage = location.protocol === 'https:';
+      certificateGate.hidden = !httpsPage;
+      authForm.hidden = httpsPage;
+      passwordField.value = httpsPage ? '' : (fragment.get('password') || '');
       if (authMode === 'none') {
         passwordField.hidden = true;
         connectButton.textContent = '观看画面 / View screen';

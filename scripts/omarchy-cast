@@ -65,12 +65,21 @@ def config_read():
         max_viewers = 1
     if not 1 <= max_viewers <= 8:
         max_viewers = 1
-    tls_enabled = config.get("tls_enabled", False)
+    tls_enabled = config.get("tls_enabled", True)
     if not isinstance(tls_enabled, bool):
-        tls_enabled = False
+        tls_enabled = True
+    transport_user_selected = config.get("transport_user_selected", False)
+    if not isinstance(transport_user_selected, bool):
+        transport_user_selected = False
+    # Older releases defaulted to HTTP and persisted that default alongside
+    # unrelated settings. Treat an unconfirmed legacy HTTP value as the new
+    # secure default; users can explicitly opt into HTTP again in Settings.
+    if not tls_enabled and not transport_user_selected:
+        tls_enabled = True
     return {"port": port, "output": output, "preset": preset,
             "auth_mode": auth_mode, "custom_password": custom_password,
-            "max_viewers": max_viewers, "tls_enabled": tls_enabled}
+            "max_viewers": max_viewers, "tls_enabled": tls_enabled,
+            "transport_user_selected": transport_user_selected}
 
 
 def save_config(config):
@@ -599,6 +608,7 @@ def configure(args):
         if not isinstance(settings["tls_enabled"], bool):
             raise SystemExit("tls_enabled 必须是布尔值")
         config["tls_enabled"] = settings["tls_enabled"]
+        config["transport_user_selected"] = True
     if config["auth_mode"] == "custom" and config["custom_password"] == "":
         raise SystemExit("自定义密码不能为空；如不需要密码，请选择无密码模式")
     save_config(config)
