@@ -65,9 +65,9 @@ def config_read():
         max_viewers = 1
     if not 1 <= max_viewers <= 8:
         max_viewers = 1
-    tls_enabled = config.get("tls_enabled", True)
+    tls_enabled = config.get("tls_enabled", False)
     if not isinstance(tls_enabled, bool):
-        tls_enabled = True
+        tls_enabled = False
     return {"port": port, "output": output, "preset": preset,
             "auth_mode": auth_mode, "custom_password": custom_password,
             "max_viewers": max_viewers, "tls_enabled": tls_enabled}
@@ -118,6 +118,20 @@ def ensure_tls_certificate(addresses):
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     TLS_KEY.chmod(0o600)
     TLS_CERT.chmod(0o600)
+    fingerprint = subprocess.check_output(
+        ["openssl", "x509", "-in", str(TLS_CERT), "-noout", "-fingerprint", "-sha256"],
+        text=True,
+    ).strip().split("=", 1)[-1].upper()
+    return fingerprint
+
+
+def connection_links(addresses, port, auth_mode, password, tls_enabled):
+    scheme = "https" if tls_enabled else "http"
+    base = [f"{scheme}://{f'[{address}]' if ':' in address else address}:{port}/" for address in addresses]
+    # URL fragments are not sent in the initial page request. HTTP still
+    # carries the WebSocket credential and pixels in plaintext once connected.
+    fragment = f"#password={quote(password, safe='')}" if auth_mode != "none" and not tls_enabled else ""
+    return [f"{url}{fragment}" for url in base]
 
 
 def rotate_logs():
@@ -443,7 +457,9 @@ def session_status(_args=None):
         write_quality_state(pids.get("preset", config["preset"]), pids.get("debug", False), auth_mode)
     viewer_limit = pids.get("maxViewers", config["max_viewers"]) if active else config["max_viewers"]
     viewer_count = active_viewer_count(viewer_limit) if active else 0
-    result = {"running": active, "port": config["port"], "addresses": [], "links": [], "password": "", "authMode": auth_mode, "output": pids.get("output", "") if active else config["output"], "resolution": "", "preset": pids.get("preset", config["preset"]) if active else config["preset"], "debug": pids.get("debug", False) if active else False, "viewerCount": viewer_count, "maxViewers": viewer_limit}
+    tls_enabled = pids.get("tlsEnabled", False) if active else config["tls_enabled"]
+    fingerprint = pids.get("tlsFingerprint", "") if active else ""
+    result = {"running": active, "port": config["port"], "addresses": [], "links": [], "password": "", "authMode": auth_mode, "tlsEnabled": tls_enabled, "tlsFingerprint": fingerprint, "output": pids.get("output", "") if active else config["output"], "resolution": "", "preset": pids.get("preset", config["preset"]) if active else config["preset"], "debug": pids.get("debug", False) if active else False, "viewerCount": viewer_count, "maxViewers": viewer_limit}
     if active:
         try:
             monitors = json.loads(subprocess.check_output(["hyprctl", "-j", "monitors"], text=True))
@@ -463,9 +479,7 @@ def session_status(_args=None):
                 continue
             result["addresses"].append(addr)
         result["addresses"] = sorted(set(result["addresses"]))
-        scheme = "https" if pids.get("tlsEnabled", config["tls_enabled"]) else "http"
-        base = [f"{scheme}://{f'[{a}]' if ':' in a else a}:{config['port']}/" for a in result["addresses"]]
-        result["links"] = [f"{url}?password={quote(result['password'], safe='')}" for url in base] if auth_mode != "none" else base
+        result["links"] = connection_links(result["addresses"], config["port"], auth_mode, result["password"], tls_enabled)
     print(json.dumps(result, ensure_ascii=False))
 
 
@@ -634,9 +648,10 @@ def start(args):
         password = ""
 
     addresses = local_addresses()
+    tls_fingerprint = ""
     if settings["tls_enabled"]:
         try:
-            ensure_tls_certificate(addresses)
+            tls_fingerprint = ensure_tls_certificate(addresses)
         except (OSError, subprocess.CalledProcessError) as error:
             raise SystemExit(f"无法为本次会话生成 TLS 证书：{error}")
 
@@ -688,7 +703,7 @@ def start(args):
         os.killpg(rejector.pid, 15)
         TOKENFILE.unlink(missing_ok=True)
         raise SystemExit(f"Websockify 启动失败，请查看 {LOGDIR / 'websockify.log'}")
-    PIDFILE.write_text(json.dumps({"wayvnc": vnc.pid, "websockify": web.pid, "rejectViewer": rejector.pid, "output": output, "preset": preset, "debug": False, "authMode": auth_mode, "maxViewers": settings["max_viewers"], "tlsEnabled": settings["tls_enabled"]}))
+    PIDFILE.write_text(json.dumps({"wayvnc": vnc.pid, "websockify": web.pid, "rejectViewer": rejector.pid, "output": output, "preset": preset, "debug": False, "authMode": auth_mode, "maxViewers": settings["max_viewers"], "tlsEnabled": settings["tls_enabled"], "tlsFingerprint": tls_fingerprint}))
     PIDFILE.chmod(0o600)
     write_quality_state(preset, False, auth_mode)
     # Print the status object directly for the graphical panel.
@@ -701,10 +716,8 @@ def start(args):
             if addr != "::1" and not addr.startswith("127.") and not addr.startswith("fe80:"):
                 addresses.append(addr)
     addresses = sorted(set(addresses))
-    scheme = "https" if settings["tls_enabled"] else "http"
-    base = [f"{scheme}://{f'[{a}]' if ':' in a else a}:{port}/" for a in addresses]
-    links = [f"{url}?password={quote(password, safe='')}" for url in base] if auth_mode != "none" else base
-    print(json.dumps({"running": True, "port": port, "output": output, "preset": preset, "password": password, "authMode": auth_mode, "addresses": addresses, "links": links, "viewerCount": 0, "maxViewers": settings["max_viewers"]}, ensure_ascii=False))
+    links = connection_links(addresses, port, auth_mode, password, settings["tls_enabled"])
+    print(json.dumps({"running": True, "port": port, "output": output, "preset": preset, "password": password, "authMode": auth_mode, "addresses": addresses, "links": links, "tlsEnabled": settings["tls_enabled"], "tlsFingerprint": tls_fingerprint, "viewerCount": 0, "maxViewers": settings["max_viewers"]}, ensure_ascii=False))
 
 
 def main():

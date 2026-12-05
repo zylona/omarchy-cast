@@ -2,6 +2,8 @@
 
 **Browser-based, local-network screen sharing for Omarchy and Hyprland.** Start a session from the Omarchy bar, share a link, and let viewers watch in a modern browser. Viewers do not install an application, extension, or driver.
 
+Omarchy Cast is optimized for quick, short-lived sharing on a trusted local network. The service runs only after the sender starts it, and the bar icon clearly marks an active session. HTTP is the default for frictionless receiver access; HTTPS is optional.
+
 [简体中文](README.zh-CN.md)
 
 ## What it does
@@ -30,7 +32,7 @@ Hyprland output
    WayVNC ── RFB on 127.0.0.1:5900
       ▲
       │ authenticated proxy
- Websockify ── HTTPS + secure WebSocket on the configured LAN port
+ Websockify ── HTTP + WebSocket by default; optional HTTPS + WSS
       │
       ├── static receiver page and noVNC client
       └── browser viewers (up to the configured limit)
@@ -111,9 +113,9 @@ Uninstall keeps the user's settings and logs. To remove them too, delete `~/.con
 ## Use
 
 1. Open the **Cast** icon on the Omarchy bar.
-2. In the control card, press **Start sharing**. Sharing does not start merely from opening settings.
-3. Share one of the displayed direct LAN links with viewers. The link includes the current password when password authentication is enabled.
-4. Viewers open the link in their browser. They can use the browser's own fullscreen control; the receiver does not provide remote input.
+2. Check the selected transport and its notice in the control card. HTTP shows a plaintext warning and **Start over HTTP**; HTTPS shows an encryption notice and **Start over HTTPS**. Sharing starts only when you press the matching button.
+3. Share one of the direct LAN links shown in the card.
+4. Viewers open the link in their browser and press **Connect**. In HTTP mode, the link can prefill the password. HTTPS uses a self-signed certificate, so browsers show their normal certificate warning; the sender also displays its fingerprint as an optional reference. Viewers can use the browser's own fullscreen control; the receiver does not provide remote input.
 5. The panel shows active viewers and the configured maximum. Use **Stop sharing** to end the session and invalidate its session credential.
 
 Right-click the bar icon or use **Settings** to configure persistent defaults. The default service port is **6080**. Changing the port takes effect on the next session. The active session continues to use the settings with which it was started.
@@ -137,9 +139,10 @@ The service listens on the configured TCP port, default **6080**. Allow inbound 
 ## Security and privacy
 
 - WayVNC listens on loopback and runs with remote input disabled.
-- HTTPS/WSS is enabled by default. A short-lived self-signed certificate is generated for each session and removed when sharing stops. Since the service is LAN-only and has no public hostname or certificate authority, browsers will show a certificate warning; viewers must accept it before connecting. After that, credentials and screen pixels are encrypted in transit.
-- HTTP is available only as an explicit setting. In that mode, credentials and screen pixels are visible to other devices on the LAN.
-- A password embedded in a shared URL is a bearer credential until the session ends. The receiver removes it from the browser address bar after starting the connection.
+- Omarchy Cast is intended for brief presentations on a trusted local network. HTTP is the default and does not encrypt the password or screen stream; other devices on the network may observe them. The sender clearly labels the HTTP start action and shows a warning before and during sharing.
+- In HTTP mode, the password can be placed in the URL fragment for convenience. Browsers do not send fragments in the initial page request; the receiver submits the password only when the viewer presses Connect. The later WebSocket authentication and screen stream remain unencrypted.
+- HTTPS is optional and encrypts the connection, but uses a session self-signed certificate. Browsers show their normal certificate warning. The sender displays the certificate's SHA-256 fingerprint as an optional reference; the app does not require viewers to verify it.
+- In an in-person meeting, viewers may recognize the shared content by looking at the sender's display. This helps identify what is being presented, but does not authenticate the network connection or the certificate. If certificate identity matters, compare the fingerprint through a separate trusted channel before entering the password.
 - Custom passwords are stored in the user's Omarchy Cast configuration with private file permissions. Use a short-lived random password when appropriate for a meeting.
 - A no-password session allows any reachable device to try to watch, up to the configured limit.
 - The app does not set firewall rules, create tunnels, or expose a cloud endpoint.

@@ -28,6 +28,8 @@ BarWidget {
   property bool debugEnabled: false
   property var shareLinks: []
   property string password: ""
+  property string tlsFingerprint: ""
+  property bool tlsEnabled: true
   property string authMode: "random"
   property string portText: "6080"
   property string portDraft: "6080"
@@ -82,6 +84,7 @@ BarWidget {
       const data = JSON.parse(text)
       stateLoaded = true
       runningCast = data.running === true
+      tlsEnabled = data.tlsEnabled === true
       portText = String(data.port || 6080)
       authMode = data.authMode || "random"
       viewerCount = Number(data.viewerCount || 0)
@@ -90,6 +93,7 @@ BarWidget {
       if (runningCast) {
         shareLinks = data.links || []
         password = data.password || ""
+        tlsFingerprint = data.tlsFingerprint || ""
         selectedOutput = data.output || selectedOutput
         selectedPreset = data.preset || selectedPreset
         debugEnabled = data.debug === true
@@ -99,6 +103,7 @@ BarWidget {
       } else {
         shareLinks = []
         password = ""
+        tlsFingerprint = ""
         resolution = ""
         message = errorMessage || t("status.stopped")
       }
@@ -535,6 +540,38 @@ BarWidget {
           }
 
           Column {
+            visible: root.tlsEnabled && root.tlsFingerprint !== ""
+            width: parent.width
+            spacing: Style.space(4)
+            Text {
+              textFormat: Text.PlainText
+              text: root.t("panel.certificate_fingerprint")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+              font.bold: true
+            }
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: root.tlsFingerprint
+              color: Commons.Color.accent
+              font.family: "monospace"
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WrapAnywhere
+            }
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: root.t("panel.verify_certificate")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.Wrap
+            }
+          }
+
+          Column {
             width: parent.width
             spacing: Style.space(5)
             Row {
@@ -636,6 +673,49 @@ BarWidget {
           width: parent.width
         }
 
+        Text {
+          visible: root.runningCast && !root.tlsEnabled
+          textFormat: Text.PlainText
+          text: root.t("panel.http_active_warning")
+          color: Commons.Color.warning
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+          wrapMode: Text.Wrap
+          width: parent.width
+        }
+
+        Text {
+          visible: root.runningCast && root.tlsEnabled
+          textFormat: Text.PlainText
+          text: root.t("panel.https_active_notice")
+          color: Commons.Color.accent
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+          wrapMode: Text.Wrap
+          width: parent.width
+        }
+
+        Text {
+          visible: !root.runningCast && root.dependenciesReady && !root.tlsEnabled
+          width: parent.width
+          textFormat: Text.PlainText
+          text: root.t("panel.http_start_warning")
+          color: Commons.Color.warning
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+          elide: Text.ElideRight
+        }
+
+        Text {
+          visible: !root.runningCast && root.dependenciesReady && root.tlsEnabled
+          width: parent.width
+          textFormat: Text.PlainText
+          text: root.t("panel.https_start_notice")
+          color: Commons.Color.accent
+          font.family: Style.font.family
+          font.pixelSize: Style.font.bodySmall
+          elide: Text.ElideRight
+        }
 
         Row {
           visible: !root.runningCast
@@ -644,7 +724,7 @@ BarWidget {
           Button {
             visible: !root.runningCast && root.dependenciesReady
             width: parent.width
-            text: root.errorMessage ? root.t("panel.retry") : root.t("panel.start")
+            text: root.errorMessage ? root.t("panel.retry") : (root.tlsEnabled ? root.t("panel.start_https") : root.t("panel.start_http"))
             iconText: "󰄘"
             iconSpinning: root.busy
             bordered: true
