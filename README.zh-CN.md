@@ -38,7 +38,7 @@ Hyprland 显示器
       └── 浏览器观众（不超过人数上限）
 ```
 
-WayVNC 负责捕获和编码屏幕。Websockify 提供接收网页，并将浏览器的 WebSocket 流量代理到 WayVNC。noVNC 在浏览器中解码并显示 RFB 画面。Omarchy 插件和 `omarchy-cast` 命令负责管理依赖、设置、凭据和投屏生命周期。
+WayVNC 负责捕获和编码屏幕。Websockify 提供接收网页，并将浏览器的 WebSocket 流量代理到 WayVNC。noVNC 在浏览器中解码并显示 RFB 画面。插件直接调用自身目录中的会话管理程序，负责依赖检测、设置、凭据和投屏生命周期。
 
 接收者可以在认证前打开基础页面，但必须通过会话认证才能建立画面连接。每个认证通过的观众会原子占用一个服务端名额，断开后自动释放。人数已满时，新连接会收到明确的“观看人数已满”提示。
 
@@ -69,13 +69,19 @@ MVP 已完成，并已安装到 Omarchy/Hyprland 测试虚拟机。局域网浏�
 
 ## 安装
 
-在 Omarchy 发送端安装运行依赖。使用 `yay` 时：
+从插件市场安装并启用插件：
+
+```sh
+omarchy plugin add https://github.com/zylona/omarchy-cast.git --enable
+```
+
+插件会检测发送端依赖；缺少依赖时会显示可复制的安装命令。插件直接运行自身目录中的 CLI，不需要额外注册命令、修改 `PATH` 或运行安装脚本。也可以使用 `yay` 手动安装依赖：
 
 ```sh
 yay -S --needed wayvnc novnc websockify openssl wl-clipboard
 ```
 
-然后从项目源码目录安装插件：
+从本地源码目录开发或试用时，可将 checkout 链接到插件目录：
 
 ```sh
 git clone https://github.com/zylona/omarchy-cast.git
@@ -83,26 +89,17 @@ cd omarchy-cast
 ./scripts/install.sh
 ```
 
-安装脚本会将命令放到 `~/.local/bin`，将插件安装到 `~/.config/omarchy/plugins/io.github.zylona.omarchy-cast` 并启用状态栏入口。请确认 `~/.local/bin` 已加入 `PATH`。
-
-通过 Omarchy 插件管理器安装时，先添加公开仓库，再安装 CLI 命令链接：
-
-```sh
-omarchy plugin add https://github.com/zylona/omarchy-cast --enable
-~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/install.sh
-```
-
-如果项目已经克隆到本机，更新代码后再次运行 `./scripts/install.sh` 即可刷新插件文件。
+该脚本会将 checkout 链接到 `~/.config/omarchy/plugins/io.github.zylona.omarchy-cast` 并启用插件；不会安装系统依赖，也不会在 `~/.local/bin` 创建命令。
 
 ## 卸载
 
-在项目 checkout 目录中运行以下命令，停止会话并移除 CLI 集成：
+本地 checkout 安装可运行以下命令停止投屏并移除插件链接：
 
 ```sh
 ./scripts/uninstall.sh
 ```
 
-最后移除已安装的插件文件：
+市场安装的插件可使用以下命令移除：
 
 ```sh
 omarchy plugin remove io.github.zylona.omarchy-cast
@@ -160,10 +157,10 @@ omarchy plugin remove io.github.zylona.omarchy-cast
 会话进程状态和日志保存在当前用户的 state/runtime 目录。常用命令：
 
 ```sh
-omarchy-cast status
-omarchy-cast config
-omarchy-cast doctor
-omarchy-cast stop
+~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/omarchy-cast status
+~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/omarchy-cast config
+~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/omarchy-cast doctor
+~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/omarchy-cast stop
 ```
 
 建议通过设置窗口修改端口、默认显示器、画质、认证方式、自定义密码、观众人数上限和 HTTPS/HTTP 传输方式。`doctor` 命令会报告缺失依赖。日志位于 `~/.local/state/omarchy-cast/logs/`；WayVNC 和 Websockify 日志达到 2 MiB 后轮转，最多保留三个备份。

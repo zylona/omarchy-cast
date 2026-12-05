@@ -74,3 +74,11 @@ VM acceptance for this follow-up:
 - Started HTTPS on the VM. The receiver opened the HTTPS URL without a password in it. Chromium showed the certificate gate with the password form hidden. Submitting before confirmation left the stream disconnected; after checking the confirmation, the password form appeared and the viewer connected read-only at 1280×800.
 - Explicitly selected HTTP in the VM configuration and started a session. The receiver showed no certificate gate, prefilled the password from the URL fragment, and connected read-only at 1280×800.
 - Stopped both sessions, verified the HTTPS key/certificate and listener ports were cleared, restored the VM's HTTPS preference, and left sharing stopped. Chromium automated the confirmation checkbox; the viewer's comparison of browser certificate details with the separately conveyed fingerprint remains a human action by design.
+
+## Marketplace install flow and active sharing preview
+
+- Changed both QML entry points to resolve `scripts/omarchy-cast` relative to the installed plugin folder. Bar and Settings actions no longer depend on a `~/.local/bin/omarchy-cast` link.
+- Simplified `scripts/install.sh` to link a local development checkout into the Omarchy plugin directory. It does not create a command link or install system packages. Updated the uninstall helper and English/Simplified Chinese installation instructions to distinguish marketplace installs from local checkout development.
+- Confirmed `omarchy plugin validate .` passes and `omarchy agent look plugin .` renders the bar widget without QML errors. Python compilation, shell syntax, manifest JSON parsing, and `git diff --check` pass.
+- Captured the updated English marketplace preview from the live Omarchy Quickshell popup using a temporary local demo status provider. The address uses the documentation-only `192.0.2.0/24` range and the displayed code/fingerprint are synthetic. Removed the temporary plugin from the local bar after capture.
+- The marketplace entry still needs its `Manual setup` catalog status refreshed by a maintainer. The plugin now launches without a separately registered CLI; sender packages remain a separate prerequisite surfaced by the dependency check.

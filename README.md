@@ -38,7 +38,7 @@ Hyprland output
       └── browser viewers (up to the configured limit)
 ```
 
-WayVNC captures and encodes the screen. Websockify serves the receiver page and proxies browser WebSocket traffic to WayVNC. noVNC decodes and displays the RFB stream in the browser. The Omarchy plugin and `omarchy-cast` command manage dependencies, settings, credentials, and session lifecycle.
+WayVNC captures and encodes the screen. Websockify serves the receiver page and proxies browser WebSocket traffic to WayVNC. noVNC decodes and displays the RFB stream in the browser. The plugin runs its session manager directly from the installed plugin directory and manages dependencies, settings, credentials, and session lifecycle.
 
 The receiver page can load before authentication, but the screen stream requires the selected session authentication. Each authenticated viewer atomically claims a server-side slot. Disconnecting releases that slot. When all slots are occupied, the receiver gets a specific “viewer limit reached” message.
 
@@ -69,13 +69,19 @@ The Arch packages `novnc` and `websockify` may be provided through the AUR depen
 
 ## Install
 
-Install the sender packages on Omarchy. With `yay`:
+Install and enable the plugin from the marketplace:
+
+```sh
+omarchy plugin add https://github.com/zylona/omarchy-cast.git --enable
+```
+
+The plugin checks its sender dependencies and shows a copyable install command if anything is missing. It runs its bundled CLI directly, so no separate CLI registration, `PATH` change, or installer step is required. Install the packages manually with `yay` if preferred:
 
 ```sh
 yay -S --needed wayvnc novnc websockify openssl wl-clipboard
 ```
 
-Then install the plugin from a local checkout:
+For development from a local checkout, link the checkout into the plugin directory:
 
 ```sh
 git clone https://github.com/zylona/omarchy-cast.git
@@ -83,26 +89,17 @@ cd omarchy-cast
 ./scripts/install.sh
 ```
 
-The install script places the CLI in `~/.local/bin`, installs the plugin under `~/.config/omarchy/plugins/io.github.zylona.omarchy-cast`, and enables it on the bar. Make sure `~/.local/bin` is in `PATH`.
-
-When installing through Omarchy's plugin manager, add the public repository and then install the CLI integration:
-
-```sh
-omarchy plugin add https://github.com/zylona/omarchy-cast --enable
-~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/install.sh
-```
-
-If the project is already checked out, update it and rerun `./scripts/install.sh` to refresh the plugin files.
+The script links this checkout under `~/.config/omarchy/plugins/io.github.zylona.omarchy-cast` and enables it. It does not install system packages or create a command in `~/.local/bin`.
 
 ## Uninstall
 
-From the project checkout, remove the CLI integration and stop any active session:
+For a local checkout installation, stop sharing and remove its plugin link:
 
 ```sh
 ./scripts/uninstall.sh
 ```
 
-Finally, remove the installed plugin files:
+For a marketplace installation, remove the plugin with:
 
 ```sh
 omarchy plugin remove io.github.zylona.omarchy-cast
@@ -160,10 +157,10 @@ Persistent settings are stored in:
 Session processes and logs are stored under the user's state/runtime directories. Useful CLI commands include:
 
 ```sh
-omarchy-cast status
-omarchy-cast config
-omarchy-cast doctor
-omarchy-cast stop
+~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/omarchy-cast status
+~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/omarchy-cast config
+~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/omarchy-cast doctor
+~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/omarchy-cast stop
 ```
 
 The settings window is the recommended way to change the port, output, quality, authentication mode, custom password, viewer limit, and HTTPS/HTTP transport. The `doctor` command reports missing dependencies. Logs are written to `~/.local/state/omarchy-cast/logs/`; WayVNC and Websockify logs rotate at 2 MiB and retain at most three backups.

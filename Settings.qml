@@ -29,9 +29,11 @@ Item {
   property string transportMode: "tls"
   property string message: ""
   property var outputOptions: []
+  readonly property string cliPath: decodeURIComponent(Qt.resolvedUrl("scripts/omarchy-cast").toString().replace(/^file:\/\//, ""))
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
   function t(key) { return strings.t(key) }
+  function cliCommand(args) { return [cliPath].concat(args) }
 
   function open(payloadJson) {
     closingFromHost = false
@@ -73,7 +75,7 @@ Item {
       tls_enabled: transportMode === "tls"
     })
     saveProc.stdinEnabled = true
-    saveProc.command = ["omarchy-cast", "configure", "--stdin-json"]
+    saveProc.command = cliCommand(["configure", "--stdin-json"])
     saveProc.running = true
   }
   function copyInstallCommand() {
@@ -83,7 +85,7 @@ Item {
 
   Process {
     id: doctorProc
-    command: ["omarchy-cast", "doctor"]
+    command: root.cliCommand(["doctor"])
     stdout: StdioCollector { id: doctorOut; waitForEnd: true }
     onExited: function(code) {
       if (code !== 0) {
@@ -108,7 +110,7 @@ Item {
   }
   Process {
     id: configProc
-    command: ["omarchy-cast", "config"]
+    command: root.cliCommand(["config"])
     stdout: StdioCollector { id: configOut; waitForEnd: true }
     onExited: function(code) {
       if (code !== 0) return
@@ -126,7 +128,7 @@ Item {
   }
   Process {
     id: monitorProc
-    command: ["omarchy-cast", "monitors"]
+    command: root.cliCommand(["monitors"])
     stdout: StdioCollector { id: monitorsOut; waitForEnd: true }
     onExited: function(code) {
       if (code !== 0) return
@@ -140,7 +142,7 @@ Item {
   }
   Process {
     id: statusProc
-    command: ["omarchy-cast", "status"]
+    command: root.cliCommand(["status"])
     stdout: StdioCollector { id: statusOut; waitForEnd: true }
     onExited: function(code) {
       if (code !== 0) return

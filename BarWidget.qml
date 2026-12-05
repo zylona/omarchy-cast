@@ -41,6 +41,7 @@ BarWidget {
   property bool copiedLink: false
   property bool ownedPortConflict: false
   property var outputs: []
+  readonly property string cliPath: decodeURIComponent(Qt.resolvedUrl("scripts/omarchy-cast").toString().replace(/^file:\/\//, ""))
   readonly property var presetOptions: [
     { value: "1K", label: t("preset.1k") },
     { value: "2K", label: t("preset.2k") },
@@ -59,6 +60,7 @@ BarWidget {
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
   function t(key) { return strings.t(key) }
+  function cliCommand(args) { return [cliPath].concat(args) }
 
   function close() { popupOpen = false }
   function openSettings() {
@@ -129,7 +131,7 @@ BarWidget {
     ownedPortConflict = false
     busy = true
     message = t("status.starting")
-    startProc.command = ["omarchy-cast", "start", "--output", selectedOutput, "--preset", selectedPreset]
+    startProc.command = cliCommand(["start", "--output", selectedOutput, "--preset", selectedPreset])
     startProc.running = true
   }
   function runStop() {
@@ -142,14 +144,14 @@ BarWidget {
     if (busy || !ownedPortConflict) return
     busy = true
     message = t("status.port_cleanup")
-    forcePortProc.command = ["omarchy-cast", "force-close-owned", "--port", portText]
+    forcePortProc.command = cliCommand(["force-close-owned", "--port", portText])
     forcePortProc.running = true
   }
   function setOutput(value) {
     selectedOutput = value
     if (runningCast && !actionBusy) {
       actionBusy = true
-      actionProc.command = ["omarchy-cast", "set-output", value]
+      actionProc.command = cliCommand(["set-output", value])
       actionProc.running = true
     }
   }
@@ -157,7 +159,7 @@ BarWidget {
     selectedPreset = value
     if (runningCast && !actionBusy) {
       actionBusy = true
-      actionProc.command = ["omarchy-cast", "set-preset", value]
+      actionProc.command = cliCommand(["set-preset", value])
       actionProc.running = true
     }
   }
@@ -165,14 +167,14 @@ BarWidget {
     debugEnabled = value
     if (runningCast && !actionBusy) {
       actionBusy = true
-      actionProc.command = ["omarchy-cast", "set-debug", value ? "on" : "off"]
+      actionProc.command = cliCommand(["set-debug", value ? "on" : "off"])
       actionProc.running = true
     }
   }
   function savePort() {
     if (runningCast || actionBusy) return
     actionBusy = true
-    portProc.command = ["omarchy-cast", "set-port", portDraft]
+    portProc.command = cliCommand(["set-port", portDraft])
     portProc.running = true
   }
   function copyLinks() {
@@ -188,7 +190,7 @@ BarWidget {
 
   Process {
     id: doctorProc
-    command: ["omarchy-cast", "doctor"]
+    command: root.cliCommand(["doctor"])
     stdout: StdioCollector { id: doctorOut; waitForEnd: true }
     onExited: function(code) {
       root.checkingDependencies = false
@@ -211,7 +213,7 @@ BarWidget {
 
   Process {
     id: statusProc
-    command: ["omarchy-cast", "status"]
+    command: root.cliCommand(["status"])
     stdout: StdioCollector { id: statusOut; waitForEnd: true }
     onExited: function(code) {
       if (code === 0) root.applyStatus(statusOut.text)
@@ -225,7 +227,7 @@ BarWidget {
   }
   Process {
     id: monitorProc
-    command: ["omarchy-cast", "monitors"]
+    command: root.cliCommand(["monitors"])
     stdout: StdioCollector { id: monitorOut; waitForEnd: true }
     onExited: function(code) {
       if (code !== 0) return
@@ -283,7 +285,7 @@ BarWidget {
 
   Process {
     id: stopProc
-    command: ["omarchy-cast", "stop", "--quiet"]
+    command: root.cliCommand(["stop", "--quiet"])
     stdout: StdioCollector { id: stopOut; waitForEnd: true }
     stderr: StdioCollector { id: stopErr; waitForEnd: true }
     onExited: function(code) {
