@@ -36,3 +36,16 @@ The current UI provides dependency checks, a compact bar control card, and a sep
 The sender supports a configurable concurrent viewer limit from 1 to 8, defaulting to 1. Local protocol checks verified atomic slot allocation, slot release, arbitrary custom-password characters, and the RFB reason used to tell a full viewer that the limit has been reached. At the time this note was first recorded, multi-browser concurrent viewing had not yet been accepted end-to-end on the VM.
 
 The user subsequently confirmed that two local browser viewers passed manual acceptance against the service running on the Omarchy VM. This confirms the configured two-viewer session path; broader capacity and slow-client behavior are not yet characterized.
+
+## Marketplace security review remediation
+
+**Date:** 2026-12-06
+
+The security review requested default encryption, peer-scoped authentication throttling, bounded full-viewer rejection handling, and bounded logs.
+
+- HTTPS/WSS is now the default. Each session generates a 30-day self-signed certificate with the sender's active LAN IP addresses in its subject alternative names; the private key is mode `0600` in the runtime directory and both files are removed when the session stops. HTTP remains an explicit settings choice with an in-app plaintext warning. A self-signed certificate cannot be trusted automatically by an arbitrary receiver browser, so the browser displays a trust warning that the viewer must accept. This needs a visual check in a receiver browser before release.
+- Authentication failures are stored under a SHA-256 key derived from the accepted socket peer IP, shared safely across Websockify worker processes with `flock`, capped at 256 peer records, and expired after ten minutes. Five failures block only that IP for 60 seconds; a valid credential clears its counter.
+- The full-viewer rejection endpoint accepts at most eight concurrent handshakes, uses a three-second socket timeout, and immediately closes connections above its worker cap.
+- WayVNC and Websockify output is streamed through a bounded log runner. Each active log is capped at 2 MiB with three rotated backups (8 MiB total maximum per service log). The rejection helper writes no persistent log.
+- Local checks passed: Python compilation and JSON parsing; isolated peer-throttle behavior; IPv4/IPv6 certificate SAN and key permissions; Websockify 0.13.0 wrapper import and TLS CLI options; peer-IP propagation; an HTTPS page request returning 200 with plaintext HTTP rejected by `--ssl-only`; 11 MiB log rotation; bounded rejection endpoint timeout; `omarchy plugin validate .`; and `omarchy agent look plugin .` with no reported QML diagnostics.
+- Full VM/browser acceptance for HTTPS, browser trust handling, HTTP opt-in, and stop cleanup remains pending. The existing two-browser manual acceptance predates these changes.

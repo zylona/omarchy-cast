@@ -30,7 +30,7 @@ Hyprland output
    WayVNC ── RFB on 127.0.0.1:5900
       ▲
       │ authenticated proxy
- Websockify ── HTTP + WebSocket on the configured LAN port
+ Websockify ── HTTPS + secure WebSocket on the configured LAN port
       │
       ├── static receiver page and noVNC client
       └── browser viewers (up to the configured limit)
@@ -54,7 +54,7 @@ See [the acceptance log](docs/acceptance.md), [architecture notes](docs/architec
 
 - Omarchy running Hyprland on a supported wlroots-based Wayland session.
 - Wayland and Hyprland session environment available when sharing starts.
-- Python 3, `wayvnc`, `novnc`, `websockify`, and `wl-clipboard`.
+- Python 3, `wayvnc`, `novnc`, `websockify`, `openssl`, and `wl-clipboard`.
 - A modern browser is useful for local receiver testing, but is not required on the sender if another device will view the stream.
 
 ### Receiver
@@ -70,7 +70,7 @@ The Arch packages `novnc` and `websockify` may be provided through the AUR depen
 Install the sender packages on Omarchy. With `yay`:
 
 ```sh
-yay -S --needed wayvnc novnc websockify wl-clipboard
+yay -S --needed wayvnc novnc websockify openssl wl-clipboard
 ```
 
 Then install the plugin from a local checkout:
@@ -137,7 +137,8 @@ The service listens on the configured TCP port, default **6080**. Allow inbound 
 ## Security and privacy
 
 - WayVNC listens on loopback and runs with remote input disabled.
-- Receiver connections use HTTP and WebSocket without TLS. Credentials and screen pixels are not encrypted on the LAN.
+- HTTPS/WSS is enabled by default. A short-lived self-signed certificate is generated for each session and removed when sharing stops. Since the service is LAN-only and has no public hostname or certificate authority, browsers will show a certificate warning; viewers must accept it before connecting. After that, credentials and screen pixels are encrypted in transit.
+- HTTP is available only as an explicit setting. In that mode, credentials and screen pixels are visible to other devices on the LAN.
 - A password embedded in a shared URL is a bearer credential until the session ends. The receiver removes it from the browser address bar after starting the connection.
 - Custom passwords are stored in the user's Omarchy Cast configuration with private file permissions. Use a short-lived random password when appropriate for a meeting.
 - A no-password session allows any reachable device to try to watch, up to the configured limit.
@@ -160,7 +161,7 @@ omarchy-cast doctor
 omarchy-cast stop
 ```
 
-The settings window is the recommended way to change the port, output, quality, authentication mode, custom password, and viewer limit. The `doctor` command reports missing dependencies. Logs are written to `~/.local/state/omarchy-cast/logs/`.
+The settings window is the recommended way to change the port, output, quality, authentication mode, custom password, viewer limit, and HTTPS/HTTP transport. The `doctor` command reports missing dependencies. Logs are written to `~/.local/state/omarchy-cast/logs/`; WayVNC and Websockify logs rotate at 2 MiB and retain at most three backups.
 
 ## Development
 

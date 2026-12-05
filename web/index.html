@@ -98,7 +98,7 @@
         `连接状态 / Connection: ${connected ? '已连接 / Connected' : '连接中 / Connecting'}`,
         `源分辨率 / Source resolution: ${width} × ${height}`,
         `服务端画质 / Sender quality: ${activePreset}`,
-        `HTTP 控制通道往返 / HTTP control round trip: ${controlRtt === null ? '采集中 / Measuring…' : `${controlRtt} ms`}`
+        `控制通道往返 / Control round trip: ${controlRtt === null ? '采集中 / Measuring…' : `${controlRtt} ms`}`
       ].join('\n');
     }
 

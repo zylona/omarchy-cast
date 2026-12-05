@@ -30,7 +30,7 @@ Hyprland 显示器
    WayVNC ── RFB，监听 127.0.0.1:5900
       ▲
       │ 认证后的代理连接
- Websockify ── HTTP + WebSocket，监听配置的局域网端口
+ Websockify ── HTTPS + 安全 WebSocket，监听配置的局域网端口
       │
       ├── 接收网页和 noVNC 客户端
       └── 浏览器观众（不超过人数上限）
@@ -54,7 +54,7 @@ MVP 已完成，并已安装到 Omarchy/Hyprland 测试虚拟机。局域网浏�
 
 - 运行 Hyprland 的 Omarchy，使用受支持的 wlroots Wayland 合成器会话。
 - 启动投屏时存在可用的 Wayland 和 Hyprland 会话环境。
-- 安装 Python 3、`wayvnc`、`novnc`、`websockify` 和 `wl-clipboard`。
+- 安装 Python 3、`wayvnc`、`novnc`、`websockify`、`openssl` 和 `wl-clipboard`。
 - 如果使用其他设备观看，发送端不需要安装浏览器；用本机浏览器验收时需要现代浏览器。
 
 ### 接收端
@@ -70,7 +70,7 @@ MVP 已完成，并已安装到 Omarchy/Hyprland 测试虚拟机。局域网浏�
 在 Omarchy 发送端安装运行依赖。使用 `yay` 时：
 
 ```sh
-yay -S --needed wayvnc novnc websockify wl-clipboard
+yay -S --needed wayvnc novnc websockify openssl wl-clipboard
 ```
 
 然后从项目源码目录安装插件：
@@ -137,7 +137,8 @@ omarchy plugin remove io.github.zylona.omarchy-cast
 ## 安全与隐私
 
 - WayVNC 仅监听本机回环地址，并禁用远程输入。
-- 接收连接使用未加密的 HTTP 和 WebSocket；局域网中的凭据和屏幕画面没有传输加密。
+- 默认使用 HTTPS/WSS。每次启动会生成短期自签名证书，停止投屏后删除。由于服务仅在局域网提供、没有公共域名和证书颁发机构，浏览器会显示证书警告；观众需先接受警告才能连接。此后凭据和屏幕画面会加密传输。
+- 设置中可显式选择 HTTP。该模式下，局域网中的其他设备可以监听凭据和屏幕画面。
 - 分享链接中的密码是会话存续期间的访问凭据。接收页建立连接后会从浏览器地址栏移除密码参数。
 - 自定义密码保存在当前用户的 Omarchy Cast 配置文件中，文件权限仅允许用户访问。会议等短期场景可使用随机密码。
 - 无密码模式允许任何可访问服务的设备尝试观看，并发人数仍受上限控制。
@@ -160,7 +161,7 @@ omarchy-cast doctor
 omarchy-cast stop
 ```
 
-建议通过设置窗口修改端口、默认显示器、画质、认证方式、自定义密码和观众人数上限。`doctor` 命令会报告缺失依赖。日志位于 `~/.local/state/omarchy-cast/logs/`。
+建议通过设置窗口修改端口、默认显示器、画质、认证方式、自定义密码、观众人数上限和 HTTPS/HTTP 传输方式。`doctor` 命令会报告缺失依赖。日志位于 `~/.local/state/omarchy-cast/logs/`；WayVNC 和 Websockify 日志达到 2 MiB 后轮转，最多保留三个备份。
 
 ## 开发结构
 

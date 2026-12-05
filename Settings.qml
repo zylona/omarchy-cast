@@ -26,6 +26,7 @@ Item {
   property string authMode: "random"
   property string customPassword: ""
   property string maxViewersValue: "1"
+  property string transportMode: "tls"
   property string message: ""
   property var outputOptions: []
 
@@ -68,7 +69,8 @@ Item {
       preset: presetValue,
       auth_mode: authMode,
       custom_password: customPassword,
-      max_viewers: maxViewersField.text
+      max_viewers: maxViewersField.text,
+      tls_enabled: transportMode === "tls"
     })
     saveProc.stdinEnabled = true
     saveProc.command = ["omarchy-cast", "configure", "--stdin-json"]
@@ -118,6 +120,7 @@ Item {
         root.authMode = data.auth_mode || "random"
         root.customPassword = data.custom_password || ""
         root.maxViewersValue = String(data.max_viewers || 1)
+        root.transportMode = data.tls_enabled === false ? "http" : "tls"
       } catch (e) {}
     }
   }
@@ -438,6 +441,18 @@ Item {
               onChanged: function(value) { root.authMode = value }
             }
 
+            Dropdown {
+              width: parent.width
+              label: root.t("settings.transport")
+              value: root.transportMode
+              options: [
+                { value: "tls", label: root.t("settings.transport_tls") },
+                { value: "http", label: root.t("settings.transport_http") }
+              ]
+              showLabel: true
+              onChanged: function(value) { root.transportMode = value }
+            }
+
             TextField {
               visible: root.authMode === "custom"
               width: parent.width
@@ -449,7 +464,7 @@ Item {
 
             Text {
               textFormat: Text.PlainText
-              text: root.t("settings.auth_help")
+              text: root.t("settings.auth_help") + "\n\n" + root.t(root.transportMode === "tls" ? "settings.tls_help" : "settings.http_warning")
               color: Commons.Color.popups.text
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall

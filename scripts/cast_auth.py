@@ -1,14 +1,16 @@
 """Short-session token gate for websockify's RFB WebSocket endpoint."""
 
 import fcntl
+import hashlib
 import hmac
 import json
 import os
+import time
 from websockify.token_plugins import BasePlugin
 
 
 class SessionToken(BasePlugin):
-    def lookup(self, token):
+    def lookup(self, token, client_ip="unknown"):
         try:
             with open(self.source, encoding="utf-8") as token_file:
                 value = json.load(token_file)
@@ -19,21 +21,22 @@ class SessionToken(BasePlugin):
         expected = value.get("secret", "") if isinstance(value, dict) else str(value)
         if mode == "none":
             if token != "no-password":
-                self._record_failure()
                 return None
         else:
-            if self._attempt_count() >= 5:
+            _, blocked_until = self._attempt_state(client_ip)
+            if blocked_until > time.time():
                 return None
             if not isinstance(expected, str) or not isinstance(token, str):
-                self._record_failure()
+                self._record_failure(client_ip)
                 return None
             try:
                 matches = hmac.compare_digest(token.encode("utf-8"), expected.encode("utf-8"))
             except UnicodeEncodeError:
                 matches = False
             if not matches:
-                self._record_failure()
+                self._record_failure(client_ip)
                 return None
+            self._clear_failures(client_ip)
 
         try:
             limit = max(1, min(8, int(value.get("max_viewers", 1))))
@@ -58,28 +61,55 @@ class SessionToken(BasePlugin):
             return ("127.0.0.1", str(reject_port))
         return None
 
-    def _record_failure(self):
+    def _client_key(self, client_ip):
+        return hashlib.sha256(str(client_ip).encode("utf-8", "replace")).hexdigest()
+
+    def _update_attempts(self, update):
         path = self.source + ".attempts"
         fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
-            data = os.read(fd, 32)
             try:
-                attempts = int(data.decode().strip() or "0")
-            except ValueError:
-                attempts = 0
+                data = os.read(fd, 65536)
+                entries = json.loads(data.decode("utf-8") or "{}")
+                if not isinstance(entries, dict):
+                    entries = {}
+            except (UnicodeError, ValueError):
+                entries = {}
+            now = time.time()
+            entries = {key: value for key, value in entries.items()
+                       if isinstance(value, dict) and float(value.get("seen", 0)) > now - 600}
+            result = update(entries, self._client_key(getattr(self, "_client_ip", "unknown")), now)
+            if len(entries) > 256:
+                entries = dict(sorted(entries.items(), key=lambda item: float(item[1].get("seen", 0)))[-256:])
+            encoded = json.dumps(entries, separators=(",", ":")).encode("utf-8")
             os.lseek(fd, 0, os.SEEK_SET)
             os.ftruncate(fd, 0)
-            os.write(fd, str(attempts + 1).encode("ascii"))
+            os.write(fd, encoded)
+            return result
         finally:
             os.close(fd)
 
-    def _attempt_count(self):
-        try:
-            with open(self.source + ".attempts", encoding="ascii") as attempt_file:
-                return int((attempt_file.read(32) or "0").strip())
-        except (OSError, ValueError):
-            return 0
+    def _attempt_state(self, client_ip):
+        self._client_ip = client_ip
+        def read(entries, key, now):
+            item = entries.get(key, {})
+            return int(item.get("count", 0)), float(item.get("blocked_until", 0))
+        return self._update_attempts(read)
+
+    def _record_failure(self, client_ip):
+        self._client_ip = client_ip
+        def record(entries, key, now):
+            item = entries.get(key, {})
+            count = int(item.get("count", 0)) + 1
+            entries[key] = {"count": count, "blocked_until": now + 60 if count >= 5 else 0, "seen": now}
+        self._update_attempts(record)
+
+    def _clear_failures(self, client_ip):
+        self._client_ip = client_ip
+        def clear(entries, key, _now):
+            entries.pop(key, None)
+        self._update_attempts(clear)
 
 
 def main():

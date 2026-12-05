@@ -3,6 +3,7 @@
 
 import argparse
 import fcntl
+import ipaddress
 import json
 import os
 import secrets
@@ -26,6 +27,11 @@ TOKENFILE = RUN / "token"
 QUALITYFILE = WEB / "quality.json"
 LOGDIR = STATE / "logs"
 DEFAULT_PORT = 6080
+TLS_DIR = RUN / "tls"
+TLS_CERT = TLS_DIR / "server.crt"
+TLS_KEY = TLS_DIR / "server.key"
+LOG_LIMIT = 2 * 1024 * 1024
+LOG_BACKUPS = 3
 
 
 def config_read():
@@ -59,9 +65,12 @@ def config_read():
         max_viewers = 1
     if not 1 <= max_viewers <= 8:
         max_viewers = 1
+    tls_enabled = config.get("tls_enabled", True)
+    if not isinstance(tls_enabled, bool):
+        tls_enabled = True
     return {"port": port, "output": output, "preset": preset,
             "auth_mode": auth_mode, "custom_password": custom_password,
-            "max_viewers": max_viewers}
+            "max_viewers": max_viewers, "tls_enabled": tls_enabled}
 
 
 def save_config(config):
@@ -78,6 +87,60 @@ def runtime_setup():
     STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(STATE, 0o700)
     LOGDIR.mkdir(parents=True, exist_ok=True)
+
+
+def local_addresses():
+    addresses = []
+    for line in subprocess.check_output(["ip", "-o", "addr", "show"], text=True).splitlines():
+        fields = line.split()
+        if "inet" in fields or "inet6" in fields:
+            ix = fields.index("inet") if "inet" in fields else fields.index("inet6")
+            addr = fields[ix + 1].split("/", 1)[0].split("%", 1)[0]
+            if addr != "::1" and not addr.startswith("127.") and not addr.startswith("fe80:"):
+                addresses.append(addr)
+    return sorted(set(addresses))
+
+
+def ensure_tls_certificate(addresses):
+    TLS_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.chmod(TLS_DIR, 0o700)
+    san = ["DNS:localhost"]
+    for address in addresses:
+        try:
+            san.append(f"IP:{ipaddress.ip_address(address)}")
+        except ValueError:
+            continue
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+        "-days", "30", "-keyout", str(TLS_KEY), "-out", str(TLS_CERT),
+        "-subj", "/CN=Omarchy Cast local session",
+        "-addext", "subjectAltName=" + ",".join(san),
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    TLS_KEY.chmod(0o600)
+    TLS_CERT.chmod(0o600)
+
+
+def rotate_logs():
+    for path in LOGDIR.iterdir():
+        if not path.is_file() or ".log" not in path.name:
+            continue
+        tail = path.name.split(".log", 1)[1]
+        if tail and (not tail.startswith(".") or not tail[1:].isdigit()):
+            continue
+        if tail and int(tail[1:]) > LOG_BACKUPS:
+            path.unlink(missing_ok=True)
+            continue
+        try:
+            if path.stat().st_size <= LOG_LIMIT:
+                continue
+            with path.open("r+b") as stream:
+                stream.seek(-LOG_LIMIT, os.SEEK_END)
+                last_bytes = stream.read(LOG_LIMIT)
+                stream.seek(0)
+                stream.write(last_bytes)
+                stream.truncate()
+        except OSError:
+            continue
 
 
 def write_quality_state(preset, debug=False, auth_mode="random"):
@@ -360,6 +423,7 @@ def stop(args=None):
             path.unlink()
         except FileNotFoundError:
             pass
+    shutil.rmtree(TLS_DIR, ignore_errors=True)
     for path in WEB.glob(".quality-*.json.tmp"):
         try:
             path.unlink()
@@ -399,7 +463,8 @@ def session_status(_args=None):
                 continue
             result["addresses"].append(addr)
         result["addresses"] = sorted(set(result["addresses"]))
-        base = [f"http://{f'[{a}]' if ':' in a else a}:{config['port']}/" for a in result["addresses"]]
+        scheme = "https" if pids.get("tlsEnabled", config["tls_enabled"]) else "http"
+        base = [f"{scheme}://{f'[{a}]' if ':' in a else a}:{config['port']}/" for a in result["addresses"]]
         result["links"] = [f"{url}?password={quote(result['password'], safe='')}" for url in base] if auth_mode != "none" else base
     print(json.dumps(result, ensure_ascii=False))
 
@@ -436,11 +501,12 @@ def dependency_report(_args=None):
         {"name": "WayVNC", "package": "wayvnc", "available": shutil.which("wayvnc") is not None},
         {"name": "noVNC", "package": "novnc", "available": (novnc_root / "core/rfb.js").is_file()},
         {"name": "Websockify", "package": "websockify", "available": shutil.which("websockify") is not None},
+        {"name": "OpenSSL", "package": "openssl", "available": shutil.which("openssl") is not None},
         {"name": "Local clipboard copy (wl-copy)", "package": "wl-clipboard", "available": shutil.which("wl-copy") is not None},
     ]
     missing = [item for item in checks if not item["available"]]
     helper = shutil.which("yay") or shutil.which("paru")
-    install_command = f"{Path(helper).name} -S --needed wayvnc novnc websockify wl-clipboard" if helper else "sudo pacman -S --needed wayvnc wl-clipboard"
+    install_command = f"{Path(helper).name} -S --needed wayvnc novnc websockify openssl wl-clipboard" if helper else "sudo pacman -S --needed wayvnc openssl wl-clipboard"
     print(json.dumps({
         "ready": not missing,
         "checks": checks,
@@ -515,6 +581,10 @@ def configure(args):
         if not 1 <= max_viewers <= 8:
             raise SystemExit("同时观看人数上限范围必须是 1–8")
         config["max_viewers"] = max_viewers
+    if "tls_enabled" in settings:
+        if not isinstance(settings["tls_enabled"], bool):
+            raise SystemExit("tls_enabled 必须是布尔值")
+        config["tls_enabled"] = settings["tls_enabled"]
     if config["auth_mode"] == "custom" and config["custom_password"] == "":
         raise SystemExit("自定义密码不能为空；如不需要密码，请选择无密码模式")
     save_config(config)
@@ -563,6 +633,13 @@ def start(args):
     else:
         password = ""
 
+    addresses = local_addresses()
+    if settings["tls_enabled"]:
+        try:
+            ensure_tls_certificate(addresses)
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise SystemExit(f"无法为本次会话生成 TLS 证书：{error}")
+
     novnc = Path("/usr/share/webapps/novnc")
     if not (novnc / "core/rfb.js").is_file():
         raise SystemExit("找不到 noVNC 文件（/usr/share/webapps/novnc/core/rfb.js）")
@@ -578,37 +655,40 @@ def start(args):
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT / "scripts") + os.pathsep + env.get("PYTHONPATH", "")
     env["OMARCHY_CAST_PIDFILE"] = str(PIDFILE)
-    reject_log = open(LOGDIR / "reject-viewer.log", "ab", buffering=0)
+    rotate_logs()
     rejector = subprocess.Popen(
         [sys.executable, str(ROOT / "scripts" / "reject_viewer.py")],
-        env=env, stdout=subprocess.PIPE, stderr=reject_log, start_new_session=True)
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     try:
         reject_port = int(rejector.stdout.readline().decode("ascii").strip())
     except (ValueError, OSError):
         rejector.terminate()
-        raise SystemExit(f"投屏人数已满提示服务启动失败，请查看 {LOGDIR / 'reject-viewer.log'}")
+        raise SystemExit("投屏人数已满提示服务启动失败")
     write_session_auth(auth_mode, password)
     token_data = json.loads(TOKENFILE.read_text(encoding="utf-8"))
     token_data["max_viewers"] = settings["max_viewers"]
     token_data["full_reject_port"] = reject_port
     TOKENFILE.write_text(json.dumps(token_data, ensure_ascii=False) + "\n", encoding="utf-8")
     TOKENFILE.chmod(0o600)
-    web_log = open(LOGDIR / "websockify.log", "ab", buffering=0)
-    vnc_log = open(LOGDIR / "wayvnc.log", "ab", buffering=0)
-    vnc = subprocess.Popen(["wayvnc", "--disable-input", "--max-fps", "30", "--output", output, "127.0.0.1:5900"], env=env, stdout=vnc_log, stderr=vnc_log, start_new_session=True)
+    log_runner = str(ROOT / "scripts" / "capped_log.py")
+    vnc = subprocess.Popen([sys.executable, log_runner, str(LOGDIR / "wayvnc.log"), "--", "wayvnc", "--disable-input", "--max-fps", "30", "--output", output, "127.0.0.1:5900"], env=env, start_new_session=True)
     time.sleep(0.7)
     if vnc.poll() is not None:
         os.killpg(rejector.pid, 15)
         TOKENFILE.unlink(missing_ok=True)
         raise SystemExit(f"WayVNC 启动失败，请查看 {LOGDIR / 'wayvnc.log'}")
-    web = subprocess.Popen(["websockify", f"--web={WEB}", "--token-plugin=cast_auth.SessionToken", f"--token-source={TOKENFILE}", str(port)], env=env, stdout=web_log, stderr=web_log, start_new_session=True)
+    web_command = [sys.executable, str(ROOT / "scripts" / "cast_websockify.py"), f"--web={WEB}", "--token-plugin=cast_auth.SessionToken", f"--token-source={TOKENFILE}"]
+    if settings["tls_enabled"]:
+        web_command.extend(["--ssl-only", f"--cert={TLS_CERT}", f"--key={TLS_KEY}"])
+    web_command.append(str(port))
+    web = subprocess.Popen([sys.executable, log_runner, str(LOGDIR / "websockify.log"), "--", *web_command], env=env, start_new_session=True)
     time.sleep(0.5)
     if web.poll() is not None:
         os.killpg(vnc.pid, 15)
         os.killpg(rejector.pid, 15)
         TOKENFILE.unlink(missing_ok=True)
         raise SystemExit(f"Websockify 启动失败，请查看 {LOGDIR / 'websockify.log'}")
-    PIDFILE.write_text(json.dumps({"wayvnc": vnc.pid, "websockify": web.pid, "rejectViewer": rejector.pid, "output": output, "preset": preset, "debug": False, "authMode": auth_mode, "maxViewers": settings["max_viewers"]}))
+    PIDFILE.write_text(json.dumps({"wayvnc": vnc.pid, "websockify": web.pid, "rejectViewer": rejector.pid, "output": output, "preset": preset, "debug": False, "authMode": auth_mode, "maxViewers": settings["max_viewers"], "tlsEnabled": settings["tls_enabled"]}))
     PIDFILE.chmod(0o600)
     write_quality_state(preset, False, auth_mode)
     # Print the status object directly for the graphical panel.
@@ -621,7 +701,8 @@ def start(args):
             if addr != "::1" and not addr.startswith("127.") and not addr.startswith("fe80:"):
                 addresses.append(addr)
     addresses = sorted(set(addresses))
-    base = [f"http://{f'[{a}]' if ':' in a else a}:{port}/" for a in addresses]
+    scheme = "https" if settings["tls_enabled"] else "http"
+    base = [f"{scheme}://{f'[{a}]' if ':' in a else a}:{port}/" for a in addresses]
     links = [f"{url}?password={quote(password, safe='')}" for url in base] if auth_mode != "none" else base
     print(json.dumps({"running": True, "port": port, "output": output, "preset": preset, "password": password, "authMode": auth_mode, "addresses": addresses, "links": links, "viewerCount": 0, "maxViewers": settings["max_viewers"]}, ensure_ascii=False))
 
