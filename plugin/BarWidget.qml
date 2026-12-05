@@ -15,6 +15,7 @@ BarWidget {
   property bool stateLoaded: false
   property bool dependenciesReady: false
   property bool doctorLoaded: false
+  property bool checkingDependencies: false
   property var dependencyChecks: []
   property string installCommand: ""
   property string aurNote: ""
@@ -71,6 +72,11 @@ BarWidget {
     statusProc.running = true
     if (popupOpen || runningCast) monitorProc.running = true
   }
+  function checkDependencies() {
+    if (doctorProc.running) return
+    checkingDependencies = true
+    doctorProc.running = true
+  }
   function applyStatus(text) {
     try {
       const data = JSON.parse(text)
@@ -110,7 +116,7 @@ BarWidget {
     if (popupOpen) { popupOpen = false; return }
     popupOpen = true
     refresh()
-    if (!doctorLoaded && !doctorProc.running) doctorProc.running = true
+    if (!doctorLoaded && !doctorProc.running) checkDependencies()
   }
   function runStart() {
     if (busy || runningCast) return
@@ -171,7 +177,7 @@ BarWidget {
   }
 
   Component.onCompleted: {
-    doctorProc.running = true
+    checkDependencies()
     refresh()
   }
 
@@ -180,6 +186,7 @@ BarWidget {
     command: ["omarchy-cast", "doctor"]
     stdout: StdioCollector { id: doctorOut; waitForEnd: true }
     onExited: function(code) {
+      root.checkingDependencies = false
       root.doctorLoaded = true
       if (code !== 0) {
         root.dependenciesReady = false
@@ -400,6 +407,33 @@ BarWidget {
           visible: !root.dependenciesReady
           width: parent.width
           spacing: Style.space(8)
+          Row {
+            width: parent.width
+            spacing: Style.space(8)
+            Text {
+              width: parent.width - dependencyRefreshButton.width - parent.spacing
+              textFormat: Text.PlainText
+              text: root.t("panel.dependencies")
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+              font.bold: true
+              verticalAlignment: Text.AlignVCenter
+            }
+            Button {
+              id: dependencyRefreshButton
+              width: Style.space(38)
+              text: ""
+              iconText: "󰑐"
+              iconSpinning: root.checkingDependencies
+              bordered: true
+              foreground: Commons.Color.popups.text
+              accent: Commons.Color.accent
+              enabled: !root.checkingDependencies
+              Accessible.name: root.t("panel.refresh")
+              onClicked: root.checkDependencies()
+            }
+          }
           Repeater {
             model: root.dependencyChecks.filter(item => !item.available)
             delegate: Text {
@@ -434,6 +468,7 @@ BarWidget {
             width: parent.width
           }
           Button {
+            width: parent.width
             text: root.t("panel.copy_install")
             iconText: "󰆏"
             bordered: true
