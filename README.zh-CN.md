@@ -29,7 +29,7 @@ Omarchy Cast 是屏幕观看工具，不是远程桌面；不提供远程控制�
 Hyprland 显示器
       │ Wayland 捕获
       ▼
-   WayVNC ── RFB，监听 127.0.0.1:5900
+   WayVNC ── RFB，默认监听 127.0.0.1:5900；若端口被占用则自动选择其他本地端口
       ▲
       │ 认证后的代理连接
  Websockify ── 默认 HTTPS + WSS；明确选择后使用 HTTP + WebSocket

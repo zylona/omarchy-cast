@@ -285,7 +285,9 @@ def owned_processes(pids=None):
         command = Path(argv[0]).name
         joined = " ".join(argv)
         marked = process_is_marked(pid)
-        is_wayvnc = command == "wayvnc" and "127.0.0.1:5900" in argv and "--disable-input" in argv
+        endpoint = next((arg for arg in argv if arg.startswith("127.0.0.1:") and arg.rsplit(":", 1)[-1].isdigit()), "")
+        is_wayvnc = command == "wayvnc" and bool(endpoint) and "--disable-input" in argv \
+            and "--max-fps" in argv and "--output" in argv
         if is_wayvnc and (marked or str(pid) == str(tracked_vnc)):
             found["wayvnc"].append(pid)
         elif marked:
@@ -357,6 +359,36 @@ def port_bindable(port):
         return False
     finally:
         sock.close()
+
+
+def loopback_port_bindable(port):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", int(port)))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def available_loopback_port():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+    finally:
+        sock.close()
+
+
+def choose_wayvnc_port():
+    if loopback_port_bindable(5900):
+        return 5900
+    for _ in range(8):
+        port = available_loopback_port()
+        if port != 5900 and loopback_port_bindable(port):
+            return port
+    raise SystemExit("WayVNC 默认端口 5900 被占用，且无法分配备用本地端口")
 
 
 def port_conflict(port):
@@ -479,7 +511,7 @@ def session_status(_args=None):
     viewer_count = active_viewer_count(viewer_limit) if active else 0
     tls_enabled = pids.get("tlsEnabled", False) if active else config["tls_enabled"]
     fingerprint = pids.get("tlsFingerprint", "") if active else ""
-    result = {"running": active, "port": config["port"], "addresses": [], "links": [], "password": "", "authMode": auth_mode, "tlsEnabled": tls_enabled, "tlsFingerprint": fingerprint, "output": pids.get("output", "") if active else config["output"], "resolution": "", "preset": pids.get("preset", config["preset"]) if active else config["preset"], "debug": pids.get("debug", False) if active else False, "viewerCount": viewer_count, "maxViewers": viewer_limit}
+    result = {"running": active, "port": config["port"], "backendPort": pids.get("backendPort", 5900) if active else 5900, "addresses": [], "links": [], "password": "", "authMode": auth_mode, "tlsEnabled": tls_enabled, "tlsFingerprint": fingerprint, "output": pids.get("output", "") if active else config["output"], "resolution": "", "preset": pids.get("preset", config["preset"]) if active else config["preset"], "debug": pids.get("debug", False) if active else False, "viewerCount": viewer_count, "maxViewers": viewer_limit}
     if active:
         try:
             monitors = json.loads(subprocess.check_output(["hyprctl", "-j", "monitors"], text=True))
@@ -704,19 +736,34 @@ def start(args):
     except (ValueError, OSError):
         rejector.terminate()
         raise SystemExit("投屏人数已满提示服务启动失败")
+    backend_port = choose_wayvnc_port()
     write_session_auth(auth_mode, password)
     token_data = json.loads(TOKENFILE.read_text(encoding="utf-8"))
     token_data["max_viewers"] = settings["max_viewers"]
     token_data["full_reject_port"] = reject_port
+    token_data["wayvnc_port"] = backend_port
     TOKENFILE.write_text(json.dumps(token_data, ensure_ascii=False) + "\n", encoding="utf-8")
     TOKENFILE.chmod(0o600)
     log_runner = str(ROOT / "scripts" / "capped_log.py")
-    vnc = subprocess.Popen([sys.executable, log_runner, str(LOGDIR / "wayvnc.log"), "--", "wayvnc", "--disable-input", "--max-fps", "30", "--output", output, "127.0.0.1:5900"], env=env, start_new_session=True)
-    time.sleep(0.7)
-    if vnc.poll() is not None:
+    vnc = None
+    for attempt in range(4):
+        vnc = subprocess.Popen([sys.executable, log_runner, str(LOGDIR / "wayvnc.log"), "--", "wayvnc", "--disable-input", "--max-fps", "30", "--output", output, f"127.0.0.1:{backend_port}"], env=env, start_new_session=True)
+        time.sleep(0.7)
+        if vnc.poll() is None:
+            break
+        if attempt < 3 and not loopback_port_bindable(backend_port):
+            backend_port = available_loopback_port()
+            token_data["wayvnc_port"] = backend_port
+            TOKENFILE.write_text(json.dumps(token_data, ensure_ascii=False) + "\n", encoding="utf-8")
+            TOKENFILE.chmod(0o600)
+            continue
         os.killpg(rejector.pid, 15)
         TOKENFILE.unlink(missing_ok=True)
         raise SystemExit(f"WayVNC 启动失败，请查看 {LOGDIR / 'wayvnc.log'}")
+    if vnc is None or vnc.poll() is not None:
+        os.killpg(rejector.pid, 15)
+        TOKENFILE.unlink(missing_ok=True)
+        raise SystemExit(f"WayVNC 无法绑定可用端口，请查看 {LOGDIR / 'wayvnc.log'}")
     web_command = [sys.executable, str(ROOT / "scripts" / "cast_websockify.py"), f"--web={SESSION_WEB}", "--token-plugin=cast_auth.SessionToken", f"--token-source={TOKENFILE}"]
     if settings["tls_enabled"]:
         web_command.extend(["--ssl-only", f"--cert={TLS_CERT}", f"--key={TLS_KEY}"])
@@ -728,7 +775,7 @@ def start(args):
         os.killpg(rejector.pid, 15)
         TOKENFILE.unlink(missing_ok=True)
         raise SystemExit(f"Websockify 启动失败，请查看 {LOGDIR / 'websockify.log'}")
-    PIDFILE.write_text(json.dumps({"wayvnc": vnc.pid, "websockify": web.pid, "rejectViewer": rejector.pid, "output": output, "preset": preset, "debug": False, "authMode": auth_mode, "maxViewers": settings["max_viewers"], "tlsEnabled": settings["tls_enabled"], "tlsFingerprint": tls_fingerprint}))
+    PIDFILE.write_text(json.dumps({"wayvnc": vnc.pid, "websockify": web.pid, "rejectViewer": rejector.pid, "backendPort": backend_port, "output": output, "preset": preset, "debug": False, "authMode": auth_mode, "maxViewers": settings["max_viewers"], "tlsEnabled": settings["tls_enabled"], "tlsFingerprint": tls_fingerprint}))
     PIDFILE.chmod(0o600)
     # Print the status object directly for the graphical panel.
     addresses = []
@@ -741,7 +788,7 @@ def start(args):
                 addresses.append(addr)
     addresses = sorted(set(addresses))
     links = connection_links(addresses, port, auth_mode, password, settings["tls_enabled"])
-    print(json.dumps({"running": True, "port": port, "output": output, "preset": preset, "password": password, "authMode": auth_mode, "addresses": addresses, "links": links, "tlsEnabled": settings["tls_enabled"], "tlsFingerprint": tls_fingerprint, "viewerCount": 0, "maxViewers": settings["max_viewers"]}, ensure_ascii=False))
+    print(json.dumps({"running": True, "port": port, "backendPort": backend_port, "output": output, "preset": preset, "password": password, "authMode": auth_mode, "addresses": addresses, "links": links, "tlsEnabled": settings["tls_enabled"], "tlsFingerprint": tls_fingerprint, "viewerCount": 0, "maxViewers": settings["max_viewers"]}, ensure_ascii=False))
 
 
 def main():

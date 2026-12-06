@@ -41,8 +41,10 @@ class SessionToken(BasePlugin):
         try:
             limit = max(1, min(8, int(value.get("max_viewers", 1))))
             reject_port = int(value.get("full_reject_port", 0))
+            wayvnc_port = int(value.get("wayvnc_port", 5900))
         except (AttributeError, TypeError, ValueError):
             limit, reject_port = 1, 0
+            wayvnc_port = 5900
 
         # Websockify forks a worker per connection. Each worker atomically
         # acquires a slot; the kernel releases it when the worker exits.
@@ -55,7 +57,10 @@ class SessionToken(BasePlugin):
                 os.close(fd)
                 continue
             self._viewer_fd = fd
-            return ("127.0.0.1", "5900")
+            if not 1 <= wayvnc_port <= 65535:
+                os.close(fd)
+                return None
+            return ("127.0.0.1", str(wayvnc_port))
 
         if 1 <= reject_port <= 65535:
             return ("127.0.0.1", str(reject_port))

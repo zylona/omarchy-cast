@@ -29,7 +29,7 @@ Omarchy Cast is a screen viewer, not a remote desktop. It does not provide remot
 Hyprland output
       │ Wayland capture
       ▼
-   WayVNC ── RFB on 127.0.0.1:5900
+   WayVNC ── RFB on 127.0.0.1:5900 (or an automatically selected loopback port if occupied)
       ▲
       │ authenticated proxy
  Websockify ── HTTPS + WSS by default; HTTP + WebSocket by explicit opt-in
