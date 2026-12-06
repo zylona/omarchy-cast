@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import time
+from pathlib import Path
 from websockify.token_plugins import BasePlugin
 
 
@@ -42,9 +43,20 @@ class SessionToken(BasePlugin):
             limit = max(1, min(8, int(value.get("max_viewers", 1))))
             reject_port = int(value.get("full_reject_port", 0))
             wayvnc_port = int(value.get("wayvnc_port", 5900))
+            wayvnc_pid = int(value.get("wayvnc_pid", 0))
         except (AttributeError, TypeError, ValueError):
             limit, reject_port = 1, 0
             wayvnc_port = 5900
+            wayvnc_pid = 0
+
+        # Refuse new viewer sockets as soon as the session's WayVNC process
+        # exits, even during the supervisor's short cleanup interval.
+        try:
+            os.kill(wayvnc_pid, 0)
+            if Path(f"/proc/{wayvnc_pid}/stat").read_text().split()[2] == "Z":
+                return None
+        except (OSError, ValueError, IndexError):
+            return None
 
         # Websockify forks a worker per connection. Each worker atomically
         # acquires a slot; the kernel releases it when the worker exits.

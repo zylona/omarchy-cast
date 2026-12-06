@@ -273,7 +273,7 @@ def owned_processes(pids=None):
     tracked_vnc = pids.get("wayvnc")
     if isinstance(tracked_vnc, list):
         tracked_vnc = tracked_vnc[0] if tracked_vnc else None
-    found = {"websockify": [], "wayvnc": []}
+    found = {"websockify": [], "wayvnc": [], "guard": []}
     web_args = {f"--web={SESSION_WEB}", f"--web={WEB}"}
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
@@ -291,7 +291,10 @@ def owned_processes(pids=None):
         if is_wayvnc and (marked or str(pid) == str(tracked_vnc)):
             found["wayvnc"].append(pid)
         elif marked:
-            found["wayvnc" if command == "wayvnc" else "websockify"].append(pid)
+            if len(argv) > 1 and Path(argv[1]).name == "session_guard.py":
+                found["guard"].append(pid)
+            else:
+                found["wayvnc" if command == "wayvnc" else "websockify"].append(pid)
         elif ("websockify" in command or (len(argv) > 1 and Path(argv[1]).name == "websockify")) \
                 and any(arg in argv for arg in web_args) and "--token-plugin=cast_auth.SessionToken" in argv \
                 and f"--token-source={TOKENFILE}" in argv:
@@ -333,7 +336,7 @@ def port_listeners(port):
             continue
 
     owned = owned_processes()
-    owned_pids = set(owned["wayvnc"] + owned["websockify"])
+    owned_pids = set(owned["wayvnc"] + owned["websockify"] + owned["guard"])
     owned_names = {pid: "Omarchy Cast / WayVNC" for pid in owned["wayvnc"]}
     owned_names.update({pid: "Omarchy Cast / Websockify" for pid in owned["websockify"]})
     result = []
@@ -381,14 +384,17 @@ def available_loopback_port():
         sock.close()
 
 
-def choose_wayvnc_port():
-    if loopback_port_bindable(5900):
-        return 5900
-    for _ in range(8):
-        port = available_loopback_port()
-        if port != 5900 and loopback_port_bindable(port):
-            return port
-    raise SystemExit("WayVNC 默认端口 5900 被占用，且无法分配备用本地端口")
+def create_wayvnc_listener():
+    """Reserve the backend port and pass this exact listener to WayVNC."""
+    for port in (5900, 0):
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            listener.bind(("127.0.0.1", port))
+            listener.listen(socket.SOMAXCONN)
+            return listener, listener.getsockname()[1]
+        except OSError:
+            listener.close()
+    raise SystemExit("无法分配 WayVNC 本地监听端口")
 
 
 def port_conflict(port):
@@ -439,7 +445,7 @@ def stop(args=None):
     pids = child_pids()
     port = config_read()["port"]
     discovered = owned_processes(pids)
-    targets = list(dict.fromkeys(discovered["websockify"] + discovered["wayvnc"]))
+    targets = list(dict.fromkeys(discovered["websockify"] + discovered["wayvnc"] + discovered["guard"]))
     for pid in targets:
         terminate_session_process(pid)
     deadline = time.monotonic() + 2
@@ -459,7 +465,7 @@ def stop(args=None):
         time.sleep(0.05)
 
     remaining = owned_processes(pids)
-    remaining_pids = remaining["websockify"] + remaining["wayvnc"]
+    remaining_pids = remaining["websockify"] + remaining["wayvnc"] + remaining["guard"]
     if remaining_pids:
         owned_process_conflict(port, remaining)
 
@@ -502,7 +508,7 @@ def stop(args=None):
 def session_status(_args=None):
     config = config_read()
     pids = child_pids()
-    active = alive(pids.get("wayvnc")) and alive(pids.get("websockify"))
+    active = alive(pids.get("wayvnc")) and alive(pids.get("websockify")) and (not pids.get("guard") or alive(pids.get("guard")))
     auth_mode, session_password = read_session_auth() if active else (config["auth_mode"], "")
     if active:
         auth_mode = pids.get("authMode", auth_mode)
@@ -537,7 +543,7 @@ def session_status(_args=None):
 
 def update_active_session(args):
     pids = child_pids()
-    if not alive(pids.get("wayvnc")) or not alive(pids.get("websockify")):
+    if not alive(pids.get("wayvnc")) or not alive(pids.get("websockify")) or (pids.get("guard") and not alive(pids.get("guard"))):
         raise SystemExit("当前没有正在运行的投屏会话")
     if args.command == "set-output":
         try:
@@ -736,7 +742,7 @@ def start(args):
     except (ValueError, OSError):
         rejector.terminate()
         raise SystemExit("投屏人数已满提示服务启动失败")
-    backend_port = choose_wayvnc_port()
+    backend_listener, backend_port = create_wayvnc_listener()
     write_session_auth(auth_mode, password)
     token_data = json.loads(TOKENFILE.read_text(encoding="utf-8"))
     token_data["max_viewers"] = settings["max_viewers"]
@@ -745,37 +751,65 @@ def start(args):
     TOKENFILE.write_text(json.dumps(token_data, ensure_ascii=False) + "\n", encoding="utf-8")
     TOKENFILE.chmod(0o600)
     log_runner = str(ROOT / "scripts" / "capped_log.py")
+    wayvnc_pid_file = RUN / "wayvnc-child.pid"
+    websockify_pid_file = RUN / "websockify-child.pid"
+    wayvnc_pid_file.unlink(missing_ok=True)
+    websockify_pid_file.unlink(missing_ok=True)
     vnc = None
-    for attempt in range(4):
-        vnc = subprocess.Popen([sys.executable, log_runner, str(LOGDIR / "wayvnc.log"), "--", "wayvnc", "--disable-input", "--max-fps", "30", "--output", output, f"127.0.0.1:{backend_port}"], env=env, start_new_session=True)
+    for attempt in range(1):
+        listener_fd = backend_listener.fileno()
+        vnc = subprocess.Popen([sys.executable, log_runner, str(LOGDIR / "wayvnc.log"), "--pid-file", str(wayvnc_pid_file), "--pass-fd", str(listener_fd), "--", "wayvnc", "--disable-input", "--max-fps", "30", "--output", output, "--external-listener-fd", str(listener_fd)], env=env, pass_fds=(listener_fd,), start_new_session=True)
         time.sleep(0.7)
         if vnc.poll() is None:
             break
-        if attempt < 3 and not loopback_port_bindable(backend_port):
-            backend_port = available_loopback_port()
-            token_data["wayvnc_port"] = backend_port
-            TOKENFILE.write_text(json.dumps(token_data, ensure_ascii=False) + "\n", encoding="utf-8")
-            TOKENFILE.chmod(0o600)
-            continue
+        backend_listener.close()
         os.killpg(rejector.pid, 15)
         TOKENFILE.unlink(missing_ok=True)
         raise SystemExit(f"WayVNC 启动失败，请查看 {LOGDIR / 'wayvnc.log'}")
     if vnc is None or vnc.poll() is not None:
+        backend_listener.close()
         os.killpg(rejector.pid, 15)
         TOKENFILE.unlink(missing_ok=True)
         raise SystemExit(f"WayVNC 无法绑定可用端口，请查看 {LOGDIR / 'wayvnc.log'}")
+    try:
+        wayvnc_child = int(wayvnc_pid_file.read_text())
+    except (OSError, ValueError):
+        backend_listener.close()
+        terminate_session_process(vnc.pid)
+        os.killpg(rejector.pid, 15)
+        TOKENFILE.unlink(missing_ok=True)
+        raise SystemExit("无法确认 WayVNC 子进程状态")
+    token_data["wayvnc_pid"] = wayvnc_child
+    TOKENFILE.write_text(json.dumps(token_data, ensure_ascii=False) + "\n", encoding="utf-8")
+    TOKENFILE.chmod(0o600)
     web_command = [sys.executable, str(ROOT / "scripts" / "cast_websockify.py"), f"--web={SESSION_WEB}", "--token-plugin=cast_auth.SessionToken", f"--token-source={TOKENFILE}"]
     if settings["tls_enabled"]:
         web_command.extend(["--ssl-only", f"--cert={TLS_CERT}", f"--key={TLS_KEY}"])
     web_command.append(str(port))
-    web = subprocess.Popen([sys.executable, log_runner, str(LOGDIR / "websockify.log"), "--", *web_command], env=env, start_new_session=True)
+    web = subprocess.Popen([sys.executable, log_runner, str(LOGDIR / "websockify.log"), "--pid-file", str(websockify_pid_file), "--", *web_command], env=env, start_new_session=True)
     time.sleep(0.5)
     if web.poll() is not None:
+        backend_listener.close()
         os.killpg(vnc.pid, 15)
         os.killpg(rejector.pid, 15)
         TOKENFILE.unlink(missing_ok=True)
         raise SystemExit(f"Websockify 启动失败，请查看 {LOGDIR / 'websockify.log'}")
-    PIDFILE.write_text(json.dumps({"wayvnc": vnc.pid, "websockify": web.pid, "rejectViewer": rejector.pid, "backendPort": backend_port, "output": output, "preset": preset, "debug": False, "authMode": auth_mode, "maxViewers": settings["max_viewers"], "tlsEnabled": settings["tls_enabled"], "tlsFingerprint": tls_fingerprint}))
+    try:
+        websockify_child = int(websockify_pid_file.read_text())
+    except (OSError, ValueError):
+        backend_listener.close()
+        for pid in (web.pid, vnc.pid, rejector.pid):
+            terminate_session_process(pid)
+        TOKENFILE.unlink(missing_ok=True)
+        raise SystemExit("无法确认 Websockify 子进程状态")
+    session_pids = {"wayvnc": vnc.pid, "wayvncChild": wayvnc_child, "websockify": web.pid, "websockifyChild": websockify_child, "rejectViewer": rejector.pid, "backendPort": backend_port, "output": output, "preset": preset, "debug": False, "authMode": auth_mode, "maxViewers": settings["max_viewers"], "tlsEnabled": settings["tls_enabled"], "tlsFingerprint": tls_fingerprint}
+    PIDFILE.write_text(json.dumps(session_pids))
+    PIDFILE.chmod(0o600)
+    guard_fd = backend_listener.fileno()
+    guard = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "session_guard.py"), "--wayvnc", str(wayvnc_child), "--websockify", str(websockify_child), "--wayvnc-group", str(vnc.pid), "--websockify-group", str(web.pid), "--reject-viewer", str(rejector.pid), "--token", str(TOKENFILE), "--pidfile", str(PIDFILE), "--runtime-web", str(SESSION_WEB), "--tls-dir", str(TLS_DIR), "--child-pid-dir", str(RUN), "--listener-fd", str(guard_fd)], env=env, pass_fds=(guard_fd,), start_new_session=True)
+    backend_listener.close()
+    session_pids["guard"] = guard.pid
+    PIDFILE.write_text(json.dumps(session_pids))
     PIDFILE.chmod(0o600)
     # Print the status object directly for the graphical panel.
     addresses = []
