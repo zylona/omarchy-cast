@@ -154,7 +154,7 @@ Persistent settings are stored in:
 ~/.config/omarchy-cast/config.json
 ```
 
-Session processes and logs are stored under the user's state/runtime directories. Useful CLI commands include:
+Persistent session metadata and logs are stored under `~/.local/state/omarchy-cast/`. Short-lived credentials, TLS certificates, and the staged receiver page (including noVNC links and live quality state) are stored under `$XDG_RUNTIME_DIR/omarchy-cast/` and removed when the session stops. The plugin installation directory remains unchanged while sharing. Useful CLI commands include:
 
 ```sh
 ~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/omarchy-cast status

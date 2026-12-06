@@ -16,15 +16,21 @@ from pathlib import Path
 from urllib.parse import quote
 
 APP = "omarchy-cast"
-CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / APP / "config.json"
-STATE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / APP
-RUN = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / APP
+def xdg_dir(variable, fallback):
+    value = os.environ.get(variable)
+    return Path(value).expanduser() if value else Path(fallback).expanduser()
+
+
+CONFIG = xdg_dir("XDG_CONFIG_HOME", "~/.config") / APP / "config.json"
+STATE = xdg_dir("XDG_STATE_HOME", "~/.local/state") / APP
+RUN = xdg_dir("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}") / APP
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 PIDFILE = STATE / "pids.json"
 LEGACY_PIDFILE = RUN / "pids.json"
 TOKENFILE = RUN / "token"
-QUALITYFILE = WEB / "quality.json"
+SESSION_WEB = RUN / "web"
+QUALITYFILE = SESSION_WEB / "quality.json"
 LOGDIR = STATE / "logs"
 DEFAULT_PORT = 6080
 TLS_DIR = RUN / "tls"
@@ -91,11 +97,15 @@ def save_config(config):
 
 
 def runtime_setup():
-    RUN.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(RUN, 0o700)
-    STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
-    os.chmod(STATE, 0o700)
-    LOGDIR.mkdir(parents=True, exist_ok=True)
+    for path in (RUN, STATE, LOGDIR):
+        try:
+            path.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if path in (RUN, STATE):
+                os.chmod(path, 0o700)
+        except OSError as error:
+            raise SystemExit(f"无法准备 Omarchy Cast 目录 {path}：{error}")
+    if not os.access(RUN, os.W_OK | os.X_OK):
+        raise SystemExit(f"运行时目录不可写：{RUN}")
 
 
 def local_addresses():
@@ -166,10 +176,10 @@ def rotate_logs():
             continue
 
 
-def write_quality_state(preset, debug=False, auth_mode="random"):
+def write_quality_state(preset, debug=False, auth_mode="random", force=False):
     try:
         current = json.loads(QUALITYFILE.read_text())
-        if current.get("preset") == preset and current.get("debug", False) is debug and current.get("authMode", "random") == auth_mode:
+        if not force and current.get("preset") == preset and current.get("debug", False) is debug and current.get("authMode", "random") == auth_mode:
             return
     except (OSError, ValueError, AttributeError):
         pass
@@ -264,7 +274,7 @@ def owned_processes(pids=None):
     if isinstance(tracked_vnc, list):
         tracked_vnc = tracked_vnc[0] if tracked_vnc else None
     found = {"websockify": [], "wayvnc": []}
-    web_arg = f"--web={WEB}"
+    web_args = {f"--web={SESSION_WEB}", f"--web={WEB}"}
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
@@ -281,7 +291,7 @@ def owned_processes(pids=None):
         elif marked:
             found["wayvnc" if command == "wayvnc" else "websockify"].append(pid)
         elif ("websockify" in command or (len(argv) > 1 and Path(argv[1]).name == "websockify")) \
-                and web_arg in argv and "--token-plugin=cast_auth.SessionToken" in argv \
+                and any(arg in argv for arg in web_args) and "--token-plugin=cast_auth.SessionToken" in argv \
                 and f"--token-source={TOKENFILE}" in argv:
             found["websockify"].append(pid)
     return found
@@ -447,7 +457,8 @@ def stop(args=None):
         except FileNotFoundError:
             pass
     shutil.rmtree(TLS_DIR, ignore_errors=True)
-    for path in WEB.glob(".quality-*.json.tmp"):
+    shutil.rmtree(SESSION_WEB, ignore_errors=True)
+    for path in RUN.glob(".quality-*.json.tmp"):
         try:
             path.unlink()
         except FileNotFoundError:
@@ -668,14 +679,18 @@ def start(args):
     novnc = Path("/usr/share/webapps/novnc")
     if not (novnc / "core/rfb.js").is_file():
         raise SystemExit("找不到 noVNC 文件（/usr/share/webapps/novnc/core/rfb.js）")
-    # Reuse the packaged noVNC modules without copying or modifying them.
+    # Keep mutable session assets outside the plugin directory: Omarchy watches
+    # local plugin files and reloads a widget when anything inside changes.
+    SESSION_WEB.mkdir(parents=True, exist_ok=True, mode=0o700)
+    shutil.copyfile(WEB / "index.html", SESSION_WEB / "index.html")
     for directory in ("core", "vendor"):
-        link = WEB / directory
+        link = SESSION_WEB / directory
         try:
             link.unlink()
         except FileNotFoundError:
             pass
         link.symlink_to(novnc / directory, target_is_directory=True)
+    write_quality_state(preset, False, auth_mode, force=True)
 
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT / "scripts") + os.pathsep + env.get("PYTHONPATH", "")
@@ -702,7 +717,7 @@ def start(args):
         os.killpg(rejector.pid, 15)
         TOKENFILE.unlink(missing_ok=True)
         raise SystemExit(f"WayVNC 启动失败，请查看 {LOGDIR / 'wayvnc.log'}")
-    web_command = [sys.executable, str(ROOT / "scripts" / "cast_websockify.py"), f"--web={WEB}", "--token-plugin=cast_auth.SessionToken", f"--token-source={TOKENFILE}"]
+    web_command = [sys.executable, str(ROOT / "scripts" / "cast_websockify.py"), f"--web={SESSION_WEB}", "--token-plugin=cast_auth.SessionToken", f"--token-source={TOKENFILE}"]
     if settings["tls_enabled"]:
         web_command.extend(["--ssl-only", f"--cert={TLS_CERT}", f"--key={TLS_KEY}"])
     web_command.append(str(port))
@@ -715,7 +730,6 @@ def start(args):
         raise SystemExit(f"Websockify 启动失败，请查看 {LOGDIR / 'websockify.log'}")
     PIDFILE.write_text(json.dumps({"wayvnc": vnc.pid, "websockify": web.pid, "rejectViewer": rejector.pid, "output": output, "preset": preset, "debug": False, "authMode": auth_mode, "maxViewers": settings["max_viewers"], "tlsEnabled": settings["tls_enabled"], "tlsFingerprint": tls_fingerprint}))
     PIDFILE.chmod(0o600)
-    write_quality_state(preset, False, auth_mode)
     # Print the status object directly for the graphical panel.
     addresses = []
     for line in subprocess.check_output(["ip", "-o", "addr", "show"], text=True).splitlines():

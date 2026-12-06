@@ -154,7 +154,7 @@ omarchy plugin remove io.github.zylona.omarchy-cast
 ~/.config/omarchy-cast/config.json
 ```
 
-会话进程状态和日志保存在当前用户的 state/runtime 目录。常用命令：
+持久会话元数据和日志保存在 `~/.local/state/omarchy-cast/`。短期凭据、TLS 证书和接收网页暂存目录（包括 noVNC 链接及实时画质状态）保存在 `$XDG_RUNTIME_DIR/omarchy-cast/`，停止服务时会清理。投屏期间不会改写插件安装目录。常用命令：
 
 ```sh
 ~/.config/omarchy/plugins/io.github.zylona.omarchy-cast/scripts/omarchy-cast status
