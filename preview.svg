@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="90" y1="70" x2="1510" y2="860" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#111728"/>
+      <stop offset=".52" stop-color="#0B0D16"/>
+      <stop offset="1" stop-color="#171020"/>
+    </linearGradient>
+    <linearGradient id="mark" x1="186" y1="242" x2="542" y2="651" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F9739D"/>
+      <stop offset=".52" stop-color="#DD5CF4"/>
+      <stop offset="1" stop-color="#7786FF"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="270" y1="330" x2="482" y2="529" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F5F2FF"/>
+      <stop offset="1" stop-color="#B9C1FF"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="matrix(498 354 -356 501 431 408)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#CB58EB" stop-opacity=".2"/>
+      <stop offset="1" stop-color="#CB58EB" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" stroke="#A8B5FF" stroke-opacity=".045"/>
+    </pattern>
+    <filter id="shadow" x="66" y="125" width="608" height="650" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="34"/>
+    </filter>
+  </defs>
+
+  <rect width="1600" height="900" rx="34" fill="url(#bg)"/>
+  <rect width="1600" height="900" rx="34" fill="url(#grid)"/>
+  <circle cx="398" cy="448" r="390" fill="url(#glow)"/>
+
+  <path d="M64 150H1536" stroke="#D8DCFF" stroke-opacity=".12"/>
+  <path d="M64 150H236" stroke="url(#mark)" stroke-width="3"/>
+  <text x="66" y="111" fill="#A9B0C7" font-family="Inter, DejaVu Sans, sans-serif" font-size="18" font-weight="650" letter-spacing="4">OMARCHY COMMUNITY PLUGIN</text>
+  <text x="1534" y="111" text-anchor="end" fill="#778099" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="600" letter-spacing="3">WAYLAND · LOCAL NETWORK</text>
+
+  <rect x="113" y="232" width="510" height="510" rx="116" fill="#E85FBC" fill-opacity=".3" filter="url(#shadow)"/>
+  <rect x="116" y="218" width="510" height="510" rx="116" fill="#151827" stroke="#FFFFFF" stroke-opacity=".11" stroke-width="2"/>
+  <rect x="119" y="221" width="504" height="504" rx="113" fill="url(#glow)"/>
+
+  <!-- Screen-cast glyph: rounded display with a broadcast mark in its lower-left corner. -->
+  <rect x="225" y="329" width="292" height="212" rx="34" stroke="url(#mark)" stroke-width="19"/>
+  <path d="M317 585H425M371 541V585" stroke="url(#screen)" stroke-width="17" stroke-linecap="round"/>
+  <path d="M250 458C268 458 283 473 283 491M250 421C289 421 321 453 321 492" stroke="url(#mark)" stroke-width="15" stroke-linecap="round"/>
+  <circle cx="250" cy="493" r="9" fill="#FF82A7"/>
+
+  <text x="744" y="321" fill="#F1EEFF" font-family="Inter, DejaVu Sans, sans-serif" font-size="132" font-weight="760" letter-spacing="-8">OC</text>
+  <rect x="750" y="358" width="88" height="5" rx="2.5" fill="url(#mark)"/>
+  <text x="744" y="455" fill="#F7F6FC" font-family="Inter, DejaVu Sans, sans-serif" font-size="62" font-weight="720" letter-spacing="1">OMARCHY CAST</text>
+  <text x="748" y="523" fill="#B8BED0" font-family="Inter, DejaVu Sans, sans-serif" font-size="27" font-weight="450" letter-spacing=".3">Your screen, shared over the local network.</text>
+
+  <g font-family="Inter, DejaVu Sans, sans-serif" font-size="15" font-weight="650" letter-spacing="1.7">
+    <rect x="748" y="592" width="214" height="48" rx="24" fill="#22263A" stroke="#777FE7" stroke-opacity=".42"/>
+    <circle cx="773" cy="616" r="4" fill="#A5A9FF"/>
+    <text x="788" y="622" fill="#D9DDF4">BROWSER READY</text>
+    <rect x="978" y="592" width="154" height="48" rx="24" fill="#22263A" stroke="#E66A9F" stroke-opacity=".42"/>
+    <circle cx="1003" cy="616" r="4" fill="#FF83A6"/>
+    <text x="1018" y="622" fill="#F2D8E4">VIEW ONLY</text>
+    <rect x="1148" y="592" width="142" height="48" rx="24" fill="#22263A" stroke="#7ECDB7" stroke-opacity=".4"/>
+    <circle cx="1173" cy="616" r="4" fill="#87D8C1"/>
+    <text x="1188" y="622" fill="#D6EEE7">NO CLOUD</text>
+  </g>
+
+  <path d="M748 704H1534" stroke="#D8DCFF" stroke-opacity=".12"/>
+  <text x="748" y="753" fill="#8992AB" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="600" letter-spacing="2.6">START A SESSION · SHARE A LINK · PRESENT</text>
+  <text x="1534" y="807" text-anchor="end" fill="#C0A2D8" font-family="Inter, DejaVu Sans, sans-serif" font-size="17" font-weight="650" letter-spacing="3">BY ZYLONA</text>
+  <circle cx="1517" cy="802" r="3" fill="#F27DAB"/>
+</svg>
