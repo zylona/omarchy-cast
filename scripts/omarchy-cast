@@ -7,6 +7,7 @@ import ipaddress
 import json
 import os
 import secrets
+import shlex
 import shutil
 import socket
 import subprocess
@@ -578,13 +579,13 @@ def dependency_report(_args=None):
     ]
     missing = [item for item in checks if not item["available"]]
     helper = shutil.which("yay") or shutil.which("paru")
-    install_command = f"{Path(helper).name} -S --needed wayvnc novnc websockify openssl wl-clipboard" if helper else "sudo pacman -S --needed wayvnc openssl wl-clipboard"
+    install_command = f"{Path(helper).name} -S --needed wayvnc novnc websockify openssl wl-clipboard" if helper else f"bash {shlex.quote(str(ROOT / 'scripts' / 'install-dependencies.sh'))}"
     print(json.dumps({
         "ready": not missing,
         "checks": checks,
         "missing": missing,
         "installCommand": install_command,
-        "aurNote": "" if helper else "novnc 和 websockify 位于 AUR；请先配置 yay 或 paru，再安装这两个包。",
+        "aurHelperMissing": not bool(helper),
     }, ensure_ascii=False))
 
 
@@ -677,7 +678,9 @@ def start(args):
         save_config({"port": port})
     dependencies = json.loads(subprocess.check_output([sys.argv[0], "doctor"], text=True))
     if not dependencies["ready"]:
-        raise SystemExit("缺少依赖。请先运行：" + dependencies["installCommand"])
+        if dependencies["installCommand"]:
+            raise SystemExit("缺少依赖。请先运行：" + dependencies["installCommand"])
+        raise SystemExit("Required packages are missing. Run the dependency installation command shown by Omarchy Cast, then refresh dependency detection.")
     if not os.environ.get("WAYLAND_DISPLAY"):
         raise SystemExit("找不到 Wayland 会话；请从图形桌面启动 Omarchy Cast")
     if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE"):

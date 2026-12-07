@@ -28,7 +28,9 @@
   "panel.dependencies_missing": "安装缺少的组件后即可开始投屏",
   "panel.dependencies": "缺少的依赖",
   "panel.doctor_unavailable": "无法读取依赖状态，请打开设置检查",
+  "panel.aur_helper_missing": "未检测到 AUR 助手。安装器会构建固定版本的 AUR 包，并在安装前请求确认。",
   "panel.copy_install": "复制安装命令",
+  "panel.install_dependencies": "安装依赖",
   "panel.refresh": "刷新",
   "panel.settings": "设置",
   "panel.open_settings": "打开设置",
@@ -96,5 +98,7 @@
   "settings.saved": "设置已保存",
   "settings.save_failed": "保存设置失败",
   "settings.doctor_failed": "无法读取依赖状态",
+  "settings.aur_helper_missing": "未检测到 AUR 助手。安装器会构建固定版本的 AUR 包，并在安装前请求确认。",
+  "settings.install_dependencies": "安装依赖",
   "settings.currently_running": "当前投屏会话正在使用已保存的设置；更改将在下次投屏时生效。"
 }

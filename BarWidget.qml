@@ -81,6 +81,11 @@ BarWidget {
     checkingDependencies = true
     doctorProc.running = true
   }
+  function installDependencies() {
+    if (!installCommand || busy) return
+    popupOpen = false
+    Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation", installCommand])
+  }
   function applyStatus(text) {
     try {
       const data = JSON.parse(text)
@@ -206,7 +211,7 @@ BarWidget {
         root.dependenciesReady = data.ready === true
         root.dependencyChecks = data.checks || []
         root.installCommand = data.installCommand || ""
-        root.aurNote = data.aurNote || ""
+        root.aurNote = data.aurHelperMissing ? root.t("panel.aur_helper_missing") : ""
       } catch (e) { root.dependenciesReady = false }
     }
   }
@@ -453,11 +458,12 @@ BarWidget {
             }
           }
           TextEdit {
+            visible: root.installCommand !== ""
             width: parent.width
             height: Math.max(Style.space(40), contentHeight + Style.space(8))
             readOnly: true
             selectByMouse: true
-            text: root.installCommand || root.t("panel.doctor_unavailable")
+            text: root.installCommand
             color: Commons.Color.popups.text
             selectionColor: Commons.Color.accent
             font.family: Style.font.family
@@ -474,15 +480,29 @@ BarWidget {
             wrapMode: Text.Wrap
             width: parent.width
           }
-          Button {
+          Row {
             width: parent.width
-            text: root.t("panel.copy_install")
-            iconText: "󰆏"
-            bordered: true
-            foreground: Commons.Color.popups.text
-            accent: Commons.Color.accent
-            enabled: root.installCommand !== ""
-            onClicked: Quickshell.execDetached(["wl-copy", "--sensitive", "--", root.installCommand])
+            spacing: Style.space(8)
+            Button {
+              width: (parent.width - parent.spacing) / 2
+              text: root.t("panel.install_dependencies")
+              iconText: "󰏔"
+              bordered: true
+              foreground: Commons.Color.popups.text
+              accent: Commons.Color.accent
+              enabled: root.installCommand !== ""
+              onClicked: root.installDependencies()
+            }
+            Button {
+              width: (parent.width - parent.spacing) / 2
+              text: root.t("panel.copy_install")
+              iconText: "󰆏"
+              bordered: true
+              foreground: Commons.Color.popups.text
+              accent: Commons.Color.accent
+              enabled: root.installCommand !== ""
+              onClicked: Quickshell.execDetached(["wl-copy", "--sensitive", "--", root.installCommand])
+            }
           }
         }
 

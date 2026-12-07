@@ -81,6 +81,9 @@ Item {
   function copyInstallCommand() {
     if (installCommand) Quickshell.execDetached(["wl-copy", "--sensitive", "--", installCommand])
   }
+  function installDependencies() {
+    if (installCommand) Quickshell.execDetached(["omarchy-launch-floating-terminal-with-presentation", installCommand])
+  }
   function plain(value) { return String(value || "").replace(/[<>]/g, "") }
 
   Process {
@@ -100,7 +103,7 @@ Item {
         root.dependenciesReady = data.ready === true
         root.dependencyChecks = data.checks || []
         root.installCommand = data.installCommand || ""
-        root.aurNote = data.aurNote || ""
+        root.aurNote = data.aurHelperMissing ? root.t("settings.aur_helper_missing") : ""
       } catch (e) {
         root.dependenciesReady = false
         root.message = root.t("settings.doctor_failed")
@@ -310,6 +313,7 @@ Item {
                 font.bold: true
               }
               TextEdit {
+                visible: root.installCommand !== ""
                 width: parent.width
                 height: Style.space(48)
                 readOnly: true
@@ -333,6 +337,15 @@ Item {
               }
               Row {
                 spacing: Style.space(8)
+                Button {
+                  text: root.t("settings.install_dependencies")
+                  iconText: "󰏔"
+                  bordered: true
+                  foreground: Commons.Color.popups.text
+                  accent: Commons.Color.accent
+                  enabled: root.installCommand !== ""
+                  onClicked: root.installDependencies()
+                }
                 Button {
                   text: root.t("settings.copy_install")
                   iconText: "󰆏"

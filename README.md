@@ -75,31 +75,13 @@ Install and enable the plugin from the marketplace:
 omarchy plugin add https://github.com/zylona/omarchy-cast.git --enable
 ```
 
-The plugin checks its sender dependencies and shows a copyable install command if anything is missing. It runs its bundled CLI directly, so no separate CLI registration, `PATH` change, or installer step is required. Install the packages manually with `yay` if preferred:
+The plugin checks its sender dependencies and shows the missing packages. Choose **Install dependencies** to open the Omarchy floating terminal. If `yay` or `paru` is available, it installs the five packages through that helper. Without an AUR helper, the script installs Arch repository dependencies with `pacman`, then builds noVNC and Websockify from pinned AUR recipe commits before installing them. Package installation asks for confirmation. The plugin runs its bundled CLI directly, so no separate CLI registration or `PATH` change is required. With `yay`, the equivalent package command is:
 
 ```sh
 yay -S --needed wayvnc novnc websockify openssl wl-clipboard
 ```
 
-For development from a local checkout, link the checkout into the plugin directory:
-
-```sh
-git clone https://github.com/zylona/omarchy-cast.git
-cd omarchy-cast
-./scripts/install.sh
-```
-
-The script links this checkout under `~/.config/omarchy/plugins/io.github.zylona.omarchy-cast` and enables it. It does not install system packages or create a command in `~/.local/bin`.
-
 ## Uninstall
-
-For a local checkout installation, stop sharing and remove its plugin link:
-
-```sh
-./scripts/uninstall.sh
-```
-
-For a marketplace installation, remove the plugin with:
 
 ```sh
 omarchy plugin remove io.github.zylona.omarchy-cast

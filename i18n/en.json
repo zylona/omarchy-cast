@@ -28,7 +28,9 @@
   "panel.dependencies_missing": "Install the missing components to start sharing",
   "panel.dependencies": "Missing dependencies",
   "panel.doctor_unavailable": "Could not check dependencies. Open settings to retry.",
+  "panel.aur_helper_missing": "No AUR helper found. The installer will build the pinned AUR recipes and ask before package installation.",
   "panel.copy_install": "Copy install command",
+  "panel.install_dependencies": "Install dependencies",
   "panel.refresh": "Refresh",
   "panel.settings": "Settings",
   "panel.open_settings": "Open settings",
@@ -96,5 +98,7 @@
   "settings.saved": "Settings saved",
   "settings.save_failed": "Could not save settings",
   "settings.doctor_failed": "Could not read dependency status",
+  "settings.aur_helper_missing": "No AUR helper found. The installer will build the pinned AUR recipes and ask before package installation.",
+  "settings.install_dependencies": "Install dependencies",
   "settings.currently_running": "The current session uses its saved settings. Changes apply the next time you share."
 }

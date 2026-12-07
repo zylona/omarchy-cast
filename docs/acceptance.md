@@ -9,7 +9,7 @@
 - Omarchy bar widget and session CLI installed on the VM. The widget passes the Omarchy manifest validator and is placed on the right side of the bar.
 - Session start selected `Virtual-1`; WayVNC ran with `--disable-input`, bound to `127.0.0.1:5900`; Websockify served the receiver on TCP 6080.
 - The service generated a six digit session code and reported a direct sender LAN URL on TCP 6080.
-- UFW initially blocked direct access. At the user's instruction, TCP 6080 was opened with `sudo ufw allow 6080/tcp` on the test VM. The app itself does not change firewall rules.
+- The VM firewall initially blocked direct access. At the user's instruction, TCP 6080 was opened on the test VM. The app itself does not change firewall rules.
 - From the development host, direct HTTP (no tunnel) returned 200 and the page title was `Omarchy Cast`.
 - Direct WebSocket authentication rejected a wrong code before VNC data. A valid code returned the RFB 3.8 banner and VNC security type None. A concurrent second viewer was rejected; reconnect after the first viewer disconnected succeeded.
 - Chromium headless opened the direct LAN URL and the noVNC client reported `已连接 · 只读`.
@@ -29,7 +29,7 @@ The implementation removes the quality preset from receiver URLs. During an acti
 
 ## Status bar interaction update
 
-The current UI provides dependency checks, a compact bar control card, and a separate settings window. Missing dependencies put the icon in warning color and expose the recommended install command. The idle card has an explicit Start action; while active, the icon turns red and the card shows links, viewer count/limit, quality controls, copy, stop, and settings actions. Right-click opens settings. The settings window contains dependency status, port, default output, quality, authentication mode and custom password, and the maximum simultaneous viewer count. Plugin updates have been deployed to the test VM.
+The current UI provides dependency checks, a compact bar control card, and a separate settings window. Missing dependencies put the icon in warning color and expose an installer action that opens an Omarchy floating terminal, plus a copy action. With yay/paru it uses the package helper; without one it installs repository prerequisites and builds the pinned AUR recipes for noVNC and Websockify. The idle card has an explicit Start action; while active, the icon turns red and the card shows links, viewer count/limit, quality controls, copy, stop, and settings actions. Right-click opens settings. The settings window contains dependency status, port, default output, quality, authentication mode and custom password, and the maximum simultaneous viewer count. Plugin updates have been deployed to the test VM.
 
 ## Multiple viewers and full-limit feedback
 
@@ -78,7 +78,7 @@ VM acceptance for this follow-up:
 ## Marketplace install flow and active sharing preview
 
 - Changed both QML entry points to resolve `scripts/omarchy-cast` relative to the installed plugin folder. Bar and Settings actions no longer depend on a `~/.local/bin/omarchy-cast` link.
-- Simplified `scripts/install.sh` to link a local development checkout into the Omarchy plugin directory. It does not create a command link or install system packages. Updated the uninstall helper and English/Simplified Chinese installation instructions to distinguish marketplace installs from local checkout development.
+- Removed the separate local-checkout setup path. Installation and removal now use the Omarchy plugin manager; sender dependencies remain separately detected and documented.
 - Confirmed `omarchy plugin validate .` passes and `omarchy agent look plugin .` renders the bar widget without QML errors. Python compilation, shell syntax, manifest JSON parsing, and `git diff --check` pass.
 - Captured the updated English marketplace preview from the live Omarchy Quickshell popup using a temporary local demo status provider. The address uses the documentation-only `192.0.2.0/24` range and the displayed code/fingerprint are synthetic. Removed the temporary plugin from the local bar after capture.
 - The marketplace entry still needs its `Manual setup` catalog status refreshed by a maintainer. The plugin now launches without a separately registered CLI; sender packages remain a separate prerequisite surfaced by the dependency check.

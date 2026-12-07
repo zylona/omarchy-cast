@@ -75,31 +75,13 @@ MVP 已完成，并已安装到 Omarchy/Hyprland 测试虚拟机。局域网浏�
 omarchy plugin add https://github.com/zylona/omarchy-cast.git --enable
 ```
 
-插件会检测发送端依赖；缺少依赖时会显示可复制的安装命令。插件直接运行自身目录中的 CLI，不需要额外注册命令、修改 `PATH` 或运行安装脚本。也可以使用 `yay` 手动安装依赖：
+插件会检测发送端依赖并列出缺少的包。点击**安装依赖**会打开 Omarchy 浮动终端。如果系统有 `yay` 或 `paru`，安装器会使用该助手安装五个依赖包；没有 AUR 助手时，会用 `pacman` 安装仓库依赖，再从固定的 AUR 配方提交构建 noVNC 和 Websockify 并安装。包管理器会在安装前请求确认。插件直接运行自身目录中的 CLI，不需要额外注册命令或修改 `PATH`。使用 `yay` 时，对应的包命令为：
 
 ```sh
 yay -S --needed wayvnc novnc websockify openssl wl-clipboard
 ```
 
-从本地源码目录开发或试用时，可将 checkout 链接到插件目录：
-
-```sh
-git clone https://github.com/zylona/omarchy-cast.git
-cd omarchy-cast
-./scripts/install.sh
-```
-
-该脚本会将 checkout 链接到 `~/.config/omarchy/plugins/io.github.zylona.omarchy-cast` 并启用插件；不会安装系统依赖，也不会在 `~/.local/bin` 创建命令。
-
 ## 卸载
-
-本地 checkout 安装可运行以下命令停止投屏并移除插件链接：
-
-```sh
-./scripts/uninstall.sh
-```
-
-市场安装的插件可使用以下命令移除：
 
 ```sh
 omarchy plugin remove io.github.zylona.omarchy-cast
